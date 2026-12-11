@@ -1,0 +1,27 @@
+{
+  "name": "suarga-brain",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A whole editing studio in one prompt: Suarga's video-edit planner on Savant's 4M-token context.",
+  "scripts": {
+    "ping": "node scripts/ping.mjs",
+    "packs": "node packs/build.ts",
+    "packs:check": "node packs/build.ts --check",
+    "typecheck": "tsc -p .",
+    "test": "node --test \"test/*.test.ts\"",
+    "probe:cache": "node scripts/probe.ts cache",
+    "probe:1m": "node scripts/probe.ts 1m",
+    "probe:4m": "node scripts/probe.ts 4m",
+    "f3": "node scripts/f3.ts",
+    "t1:modes": "node scripts/t1-modes.ts",
+    "eval": "node eval/run.ts"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "typescript": "^5.9.3"
+  }
+}

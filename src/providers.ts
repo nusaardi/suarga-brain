@@ -1,0 +1,129 @@
+// Provider and model registry. The brain is not tied to one model: every task (T1-T6) talks to an
+// OpenAI-compatible Chat Completions endpoint, and the model is one setting.
+//
+// Settings (env, all optional):
+//   BRAIN_PROVIDER  subq | openai | openrouter | gemini | custom   (default subq)
+//   BRAIN_MODEL     model id                                         (default subq-savant-1.4)
+//   BRAIN_BASE_URL  override the provider's base URL
+//   BRAIN_API_KEY   key; falls back to the provider's own variable (SUBQ_API_KEY for subq)
+// A model missing from MODELS can still be used: give BRAIN_CONTEXT, BRAIN_PRICE_IN, BRAIN_PRICE_OUT,
+// BRAIN_PRICE_CACHED (USD per million tokens) and BRAIN_IMAGES=1 if it accepts images.
+import { loadEnv } from "./env.ts";
+
+export interface ProviderSpec {
+  id: string;
+  baseUrl: string;
+  keyEnv: string;
+}
+
+export interface ModelSpec {
+  id: string;
+  provider: string;
+  /** Total context window in tokens (prompt + reasoning + output). */
+  context: number;
+  /** USD per million tokens. `cachedIn` applies to prompt tokens served from the provider's prefix cache. */
+  price: { in: number; cachedIn: number; out: number };
+  images: boolean;
+  /** Sends `reasoning_effort` (models that always reason). */
+  reasoningEffort?: "low" | "medium" | "high";
+  /** Billed price is zero before this instant (launch promos); list price is still logged. */
+  freeUntil?: string;
+  /** Limits used by the client-side throttle. */
+  limits?: { inputTokensPerMin?: number; requestsPerMin?: number; concurrent?: number; concurrentInputTokens?: number };
+  note?: string;
+}
+
+export const PROVIDERS: Record<string, ProviderSpec> = {
+  subq: { id: "subq", baseUrl: "https://api.subq.ai/v1", keyEnv: "SUBQ_API_KEY" },
+  openai: { id: "openai", baseUrl: "https://api.openai.com/v1", keyEnv: "OPENAI_API_KEY" },
+  openrouter: { id: "openrouter", baseUrl: "https://openrouter.ai/api/v1", keyEnv: "OPENROUTER_API_KEY" },
+  gemini: { id: "gemini", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", keyEnv: "GEMINI_API_KEY" },
+  custom: { id: "custom", baseUrl: "", keyEnv: "BRAIN_API_KEY" },
+};
+
+export const MODELS: Record<string, ModelSpec> = {
+  "subq-savant-1.4": {
+    id: "subq-savant-1.4",
+    provider: "subq",
+    context: 4_000_000,
+    price: { in: 0.1, cachedIn: 0.01, out: 0.5 },
+    images: false,
+    reasoningEffort: "low",
+    freeUntil: "2026-12-13T23:59:59+07:00",
+    // concurrentInputTokens: SubQ returned 429 "Concurrent input tokens limit exceeded" when several 2M-3.5M
+    // prompts were in flight together (eval run, 10 Dec 2026); 4M keeps one large prompt at a time.
+    limits: { inputTokensPerMin: 5_000_000, requestsPerMin: 250, concurrent: 10, concurrentInputTokens: 4_000_000 },
+    note: "Always reasons; temperature is fixed; tool_choice only auto/none, so plans use json_schema output.",
+  },
+  "gpt-4.1-mini": {
+    id: "gpt-4.1-mini",
+    provider: "openai",
+    context: 1_047_576,
+    price: { in: 0.4, cachedIn: 0.1, out: 1.6 },
+    images: true,
+  },
+  "gemini-2.5-flash": {
+    id: "gemini-2.5-flash",
+    provider: "gemini",
+    context: 1_048_576,
+    price: { in: 0.3, cachedIn: 0.075, out: 2.5 },
+    images: true,
+    reasoningEffort: "low",
+  },
+};
+
+export interface ResolvedModel {
+  model: ModelSpec;
+  baseUrl: string;
+  apiKey: string;
+  provider: string;
+}
+
+const num = (v: string | undefined) => (v !== undefined && v !== "" && Number.isFinite(Number(v)) ? Number(v) : undefined);
+
+/** Resolve the model to call. `modelId` (e.g. from a CLI flag) wins over BRAIN_MODEL. */
+export function resolveModel(modelId?: string): ResolvedModel {
+  loadEnv();
+  const id = modelId || process.env.BRAIN_MODEL || process.env.SUBQ_MODEL || "subq-savant-1.4";
+  const known = MODELS[id];
+  const providerId = process.env.BRAIN_PROVIDER || known?.provider || "subq";
+  const provider = PROVIDERS[providerId];
+  if (!provider) throw new Error(`Unknown BRAIN_PROVIDER "${providerId}". Known: ${Object.keys(PROVIDERS).join(", ")}`);
+  const model: ModelSpec = known ?? {
+    id,
+    provider: providerId,
+    context: num(process.env.BRAIN_CONTEXT) ?? 128_000,
+    price: {
+      in: num(process.env.BRAIN_PRICE_IN) ?? 0,
+      cachedIn: num(process.env.BRAIN_PRICE_CACHED) ?? num(process.env.BRAIN_PRICE_IN) ?? 0,
+      out: num(process.env.BRAIN_PRICE_OUT) ?? 0,
+    },
+    images: process.env.BRAIN_IMAGES === "1",
+  };
+  const baseUrl = (process.env.BRAIN_BASE_URL || (providerId === "subq" ? process.env.SUBQ_BASE_URL : "") || provider.baseUrl).replace(/\/+$/, "");
+  if (!baseUrl) throw new Error("BRAIN_BASE_URL is required for the custom provider.");
+  const apiKey = process.env.BRAIN_API_KEY || process.env[provider.keyEnv] || "";
+  if (!apiKey) throw new Error(`No API key: set BRAIN_API_KEY or ${provider.keyEnv} in .env.`);
+  return { model, baseUrl, apiKey, provider: providerId };
+}
+
+/** Context budget for a pack: the model's window minus room for reasoning and output. */
+export function promptBudget(m: ModelSpec, reserve = 64_000): number {
+  return Math.max(0, m.context - reserve);
+}
+
+export interface Cost {
+  /** List price of the call. */
+  listUsd: number;
+  /** What the call is billed (0 during a promo). */
+  billedUsd: number;
+}
+
+export function costOf(m: ModelSpec, u: { promptTokens: number; cachedTokens: number; completionTokens: number }, at = new Date()): Cost {
+  const fresh = Math.max(0, u.promptTokens - u.cachedTokens);
+  const listUsd = (fresh * m.price.in + u.cachedTokens * m.price.cachedIn + u.completionTokens * m.price.out) / 1_000_000;
+  const free = m.freeUntil !== undefined && at.getTime() <= Date.parse(m.freeUntil);
+  return { listUsd: round6(listUsd), billedUsd: free ? 0 : round6(listUsd) };
+}
+
+const round6 = (n: number) => Math.round(n * 1e6) / 1e6;

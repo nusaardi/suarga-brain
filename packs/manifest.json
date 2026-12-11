@@ -1,0 +1,123 @@
+{
+  "version": 1,
+  "note": "Static library packs. Hashes are sha256 of the UTF-8 text; tokens are estimated as chars / calibration.charsPerToken.",
+  "calibration": {
+    "charsPerToken": 3.665,
+    "from": "subq-savant-1.4 prompt_tokens on probe-4m (13519351 chars / 3688407 tokens)"
+  },
+  "order": [
+    "static library (this pack)",
+    "workspace memory",
+    "job"
+  ],
+  "sections": [
+    {
+      "name": "catalogs",
+      "items": 6,
+      "chars": 39162,
+      "tokensEst": 10685,
+      "sha256": "6cc93e0364e45829fcbf86e3d32d9583ed88acc43165d66183735a42332a969a"
+    },
+    {
+      "name": "techniques",
+      "items": 77,
+      "chars": 33925,
+      "tokensEst": 9256,
+      "sha256": "569c6d990d6c3a8d7ddb45c1607a88e897529a2ede7b887d0d64969496871377"
+    },
+    {
+      "name": "formats",
+      "items": 180,
+      "chars": 143230,
+      "tokensEst": 39080,
+      "sha256": "1333eb6013f24defacda8e83ec168fd183c19177d349ac36e1d41e5d23439139"
+    },
+    {
+      "name": "references",
+      "items": 185,
+      "chars": 1786640,
+      "tokensEst": 487487,
+      "sha256": "78369ffd36b6b6e914030343a90d40d71cbbec6a47d3e3ab7938bd915e383270"
+    },
+    {
+      "name": "assets",
+      "items": 37608,
+      "chars": 6809909,
+      "tokensEst": 1858092,
+      "sha256": "feacd742c928015c921859306e7cf3bb70667a4fc3fcacdb71adeb300aa496c6"
+    },
+    {
+      "name": "hooks",
+      "items": 11736,
+      "chars": 4704197,
+      "tokensEst": 1283546,
+      "sha256": "5d9869bd85a7d05404649b32bdcafd1e1d89bf069f55cec4f8a9a7be41ba4f94"
+    }
+  ],
+  "packs": {
+    "S": {
+      "sections": [
+        "catalogs",
+        "techniques",
+        "formats"
+      ],
+      "chars": 217100,
+      "bytes": 218056,
+      "tokensEst": 59236,
+      "sha256": "a04f44dc80e7ada24ba20d693cdd710bb27c3b0bcd9b599a4f135ecb3176bc70"
+    },
+    "L": {
+      "sections": [
+        "catalogs",
+        "techniques",
+        "formats",
+        "references",
+        "assets"
+      ],
+      "chars": 8813875,
+      "bytes": 8815149,
+      "tokensEst": 2404877,
+      "sha256": "31c70b9dd6976b49f2f2c87572d2a69181823d01e2574804fdd45a6117341de6"
+    },
+    "XL": {
+      "sections": [
+        "catalogs",
+        "techniques",
+        "formats",
+        "references",
+        "assets",
+        "hooks"
+      ],
+      "chars": 13518217,
+      "bytes": 13519742,
+      "tokensEst": 3688463,
+      "sha256": "ec8ffe7ed758dd26c747d32af3eaf8c0f3c7d7e11dd00098faceb3999f02986b"
+    }
+  },
+  "tokensMeasured": {
+    "probe-cache:S": {
+      "model": "subq-savant-1.4",
+      "chars": 217445,
+      "promptTokens": 73739
+    },
+    "probe-1m:L": {
+      "model": "subq-savant-1.4",
+      "chars": 3563736,
+      "promptTokens": 995943
+    },
+    "probe-4m:XL": {
+      "model": "subq-savant-1.4",
+      "chars": 13519351,
+      "promptTokens": 3688407
+    }
+  },
+  "library": {
+    "styles": 6,
+    "techniques": 77,
+    "formats": 42,
+    "hookFormulas": 138,
+    "refs": 185,
+    "assets": 37608,
+    "hooks": 11736
+  }
+}
