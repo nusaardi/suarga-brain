@@ -27,6 +27,35 @@ export function packText(name: PackName): string {
 export const END_MARK = "\n\n=== END OF LIBRARY ===\n";
 
 /**
+ * The craft foundation (packs/out/craft.txt): editing, producing and content-creation principles mined from
+ * 30 video courses plus what 10,671 labeled talking-head reels show about winners and losers. Private like
+ * the library (course material), so it is not in the repo. Plain principles, no ids.
+ */
+export function craftText(): string {
+  let t = cache.get("craft");
+  if (t === undefined) {
+    try {
+      t = readFileSync(join(ROOT, "packs/out", "craft.txt"), "utf8");
+    } catch {
+      throw new Error("packs/out/craft.txt is missing: the 200k+craft size needs the private craft foundation");
+    }
+    cache.set("craft", t);
+  }
+  return t;
+}
+
+/** Put the craft foundation after the pack's header and before its first section, so every id section stays intact. */
+export function withCraft(library: string, craft: string): string {
+  const at = library.indexOf("\n=== CATALOGS (");
+  if (at < 0) throw new Error("pack has no CATALOGS section to place the craft foundation before");
+  const body = craft.trim().replace(/^=+ /gm, "");
+  const head =
+    "\n=== CRAFT FOUNDATION: editing, producing and content principles. Apply them when choosing; they are not ids, " +
+    "so every id you output still comes from the sections below ===\n";
+  return library.slice(0, at) + head + body + "\n" + library.slice(at);
+}
+
+/**
  * Cut a pack to about `tokens` tokens at a line boundary (each library item is one line), keeping the
  * end marker. Returns the text unchanged when it already fits. `cpt` overrides the calibrated
  * characters-per-token (JSON-heavy prefixes such as pack S run near 2.95).

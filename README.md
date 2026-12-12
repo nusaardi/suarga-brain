@@ -6,18 +6,21 @@ Suarga turns a raw phone recording into a finished short video. Code cuts and re
 
 ## The result in one table
 
-The same 20 recordings were planned four times. The job text never changed; only the amount of context around it did. The client's rules were each said once, early in a 30-video history, and never repeated.
+The same 20 recordings were planned five times. The job text never changed; only the amount of context around it did. The client's rules were each said once, early in a 30-video history, and never repeated.
 
 | Context | Client rules followed | Passed the checker first try | Time per plan (median) | List price per plan |
 |---|---:|---:|---:|---:|
 | 32k | 26/53 (**49%**) | 75% | 193 s | $0.0074 |
 | 200k | 52/53 (**98%**) | 85% | 138 s | $0.021 |
+| 200k + craft foundation (300k) | 49/51 (96%) | 90% | 135 s | $0.028 |
 | 2M | 52/53 (98%) | 85% | 280 s | $0.218 |
 | 3.5M | 44/49 (90%) | 90% | 504 s | $0.355 |
 
-At 32k the model sees the last 8 videos and a keyword-filtered slice of the library, which is what a small-context model with retrieval gets. It follows half of the client's rules, because the rules were given in videos 2, 3, 5 and 8 and retrieval has no way to know they matter before the plan exists. With the whole workspace in the prompt (200k and up) it follows 98%. Compliance is counted by code, not by a judge model. Every one of the 80 calls, with its checker errors and every missed rule, is in `eval/RESULTS.md`; the setup is under "Does the context matter?" below.
+At 32k the model sees the last 8 videos and a keyword-filtered slice of the library, which is what a small-context model with retrieval gets. It follows half of the client's rules, because the rules were given in videos 2, 3, 5 and 8 and retrieval has no way to know they matter before the plan exists. With the whole workspace in the prompt (200k and up) it follows 98%. Compliance is counted by code, not by a judge model. Every one of the 100 calls, with its checker errors and every missed rule, is in `eval/RESULTS.md`; the setup is under "Does the context matter?" below.
 
 What we took from it: the client's whole history belongs in the prompt, and past 200k the extra library costs time without buying compliance. Suarga's production planner therefore runs the 200k pack by default (style catalogs, techniques, formats and as many reference breakdowns as fit, cached as one prefix); the 2M and 3.5M packs stay in this repo for the tasks that search the asset index and the hook bank.
+
+The craft foundation row adds about 99k tokens of editing, producing and content-creation principles in front of the 200k input: rules mined by Savant from 30 video courses, plus what 10,671 labeled talking-head reels show about the videos that beat their own account's median. Against 200k: client rules 49/51 vs 52/53 (two misses instead of one, each a single on-screen text of 4+ words), first-try pass 18/20 vs 17/20, no new kind of checker error, at 1.5x the prompt. The foundation is derived from course material, so like the library it is private and not in this repo; tests skip that size when `packs/out/craft.txt` is absent.
 
 ## Why long context
 
@@ -113,23 +116,25 @@ On pack S, 86 to 95% of each call's time passes before the first answer token (r
 The 32k plan breaks two of the client's rules it never saw (brand not on screen, on-screen text over 3 words); every size with the full memory follows all four. In normal use the 2M plan would get its one retry with the checker's error.
 
 
-### Full eval: 20 recordings x 4 context sizes (80 plans)
+### Full eval: 20 recordings x 5 context sizes (100 plans)
 
-`npm run eval -- subq-savant-1.4 --full --concurrency 5`, T1 mode "full", one attempt per plan (no retry, so pass@1 is the raw model). Every call and every missed rule: `eval/RESULTS.md`.
+`npm run eval -- subq-savant-1.4 --full --concurrency 5` for the four library sizes, then `--sizes 200k+craft --full --concurrency 8` for the craft foundation; T1 mode "full", one attempt per plan (no retry, so pass@1 is the raw model). Every call and every missed rule: `eval/RESULTS.md`.
 
 | Size | Passed checker (first attempt) | Client rules followed | Picks per plan (mean) | Distinct objects (mean) | Time per plan (median) | List price per plan | List price, 20 plans |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | 32k | 75% | 26/53 (49%) | 15.8 | 6.2 | 193 s | $0.0074 | $0.147 |
 | 200k | 85% | 52/53 (98%) | 14.3 | 6.6 | 138 s | $0.021 | $0.415 |
+| 200k+craft | 90% | 49/51 (96%) | 14.5 | 7.0 | 135 s | $0.028 | $0.560 |
 | 2M | 85% | 52/53 (98%) | 16.9 | 8.1 | 280 s | $0.218 | $4.351 |
 | 3.5M | 90% | 44/49 (90%) | 15.6 | 5.7 | 504 s | $0.355 | $7.105 |
 
-Total list price $12.02; billed $0 (free period).
+Total list price $12.58; billed $0 (free period).
 
 - **Memory is what makes plans follow the client.** With only the last 8 videos (32k), plans follow 49% of the client's rules: on-screen text over 3 words in 19 of 20 plans, brand never shown in 4. With the whole workspace (200k and up), 90-98%; every miss above 32k is a single text of 4+ words in an otherwise compliant plan. (3.5M counts 49 rules because one plan failed the schema and has no rules to score.)
 - **Checker failures by kind.** 32k: 4 of 5 are a hook formula id that the keyword-filtered library did not contain. 200k-3.5M: on-screen words not spoken in that sentence (6), an id from another style's catalog or an unknown technique (2), one schema overflow (a `memory_used` note over 120 characters). All are caught by code; in the product each gets one retry with the error, then the fallback plan.
 - **Time.** The main run sent 5 calls at once. SubQ rejected 17 of the 2M/3.5M calls with 429 "Concurrent input tokens limit exceeded"; those 17 were rerun (all answered) after the client learned to keep at most 4M prompt tokens in flight (`limits.concurrentInputTokens` in `src/providers.ts`). Large calls in the first pass include queueing on SubQ's side (up to 1,380 s); run one large prompt at a time, 2M took 233-322 s and 3.5M 207-399 s.
 - **Cache.** 5 of 80 calls got a prefix-cache hit (none at 2M), so the price column is close to the uncached list price.
+- **Craft foundation.** 200k+craft prompts are 300k tokens (the 200k input plus about 99k of craft text). Both missed rules are one text of 4+ words in an otherwise compliant plan; c12 failed the schema (a `memory_used` note over 120 characters), so its rules are not scored, as at 3.5M. The other failure is on-screen words not spoken in that sentence. No unknown technique or object id: the craft text writes its terms as plain words, not ids. 4 of 20 calls hit the prefix cache.
 
 
 ### T1 speed (pack S, cases c03 and c05)
@@ -160,12 +165,13 @@ Findings:
 
 ## Does the context matter? (ablation)
 
-`eval/` plans the same recordings at four context sizes. The job text is identical; only the library and memory around it change.
+`eval/` plans the same recordings at five context sizes. The job text is identical; only the library and memory around it change.
 
 | Size | Library | Workspace memory |
 |---|---|---|
 | 32k | the XL pack filtered by keyword to this job (style catalog, techniques, best-matching formats, references, assets, hooks) | last 8 videos |
 | 200k | the L pack cut to 195k tokens | all 30 videos |
+| 200k+craft | the 200k library with the craft foundation (about 99k tokens, private) placed before the catalogs; about 300k prompt tokens | all 30 videos |
 | 2M | the L pack cut to 2M tokens | all 30 videos |
 | 3.5M | the XL pack cut to 3.5M tokens | all 30 videos |
 
@@ -195,7 +201,7 @@ npm run typecheck
 npm test
 ```
 
-`eval` refuses to make more than 4 calls without `--full`. Options: `--cases c01,c02`, `--sizes 32k,2M`, `--attempts 2` (default 1, so the first attempt is what is measured). `--concurrency 5` runs that many calls at once (default 1, at most 10). `--retry-errors` reruns only the pairs whose last call got no answer (429, 5xx, timeout); `--report` rewrites `eval/RESULTS.md` without calling the model. Results go to `runs/eval/<model>.jsonl` and `eval/RESULTS.md`. Every model call is logged to `runs/calls.jsonl`.
+`eval` refuses to make more than 4 calls without `--full`. Options: `--cases c01,c02`, `--sizes 32k,2M` (the default is every size except `200k+craft`, which runs only when named and needs `packs/out/craft.txt`), `--attempts 2` (default 1, so the first attempt is what is measured). `--concurrency 5` runs that many calls at once (default 1, at most 10). `--retry-errors` reruns only the pairs whose last call got no answer (429, 5xx, timeout); `--report` rewrites `eval/RESULTS.md` without calling the model. Results go to `runs/eval/<model>.jsonl` and `eval/RESULTS.md`. Every model call is logged to `runs/calls.jsonl`.
 
 ### What is in this repo and what is not
 
