@@ -8,6 +8,7 @@
     "ping": "node scripts/ping.mjs",
     "packs": "node packs/build.ts",
     "packs:check": "node packs/build.ts --check",
+    "pack:prod": "node scripts/prod-pack.ts",
     "typecheck": "tsc -p .",
     "test": "node --test \"test/*.test.ts\"",
     "probe:cache": "node scripts/probe.ts cache",
