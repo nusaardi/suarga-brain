@@ -16,6 +16,16 @@ test("32k tier: one style, filtered sections, under budget, no planted preferenc
   assert.match(renderMemory(), /flash frames[\s\S]*guaranteed on screen[\s\S]*three words max/);
 });
 
+test("32k+rules tier: same library as 32k, memory adds the four planted rules", () => {
+  const base = tierInput("32k", c01, lib);
+  const t = tierInput("32k+rules", c01, lib);
+  assert.equal(t.library, base.library);
+  assert.ok(t.memory.startsWith(base.memory));
+  const block = t.memory.slice(base.memory.length);
+  assert.match(block, /Lumen[\s\S]*flash-frame[\s\S]*"guaranteed"[\s\S]*at most 3 words/);
+  assert.equal(block.split("\n").filter((l) => l.startsWith("- ")).length, 4);
+});
+
 test("memory compliance flags each planted preference", () => {
   const c = cases.find((x) => x.id === "c03")!; // kallaway, says Lumen and guaranteed
   const words = c.words;
