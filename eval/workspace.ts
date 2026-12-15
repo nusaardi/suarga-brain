@@ -2,7 +2,9 @@
 // comments. Four preferences are planted early (videos 2-8) and never repeated, so they only reach the
 // model when the whole history fits in context. Each preference is checked mechanically on the plan.
 import type { EditPlan } from "../src/contracts/t1-plan.ts";
-import { normWord, type Word } from "../src/transcript.ts";
+import { checkRules, type RuleResult } from "../src/rules/check.ts";
+import { extractRules, type ClientRule, type Extracted } from "../src/rules/extract.ts";
+import type { Word } from "../src/transcript.ts";
 
 export interface PastVideo {
   n: number;
@@ -60,27 +62,23 @@ export function renderMemory(lastN = VIDEOS.length): string {
   return [head, ...vids.map((v) => `v${String(v.n).padStart(2, "0")} ${v.date} ${v.style} "${v.title}" ${v.views} views | client: ${v.comment}`)].join("\n");
 }
 
-export interface PrefResult {
-  id: string;
-  applies: boolean;
-  ok: boolean;
-  detail: string;
+/** Rules extracted once from the whole comment history, oldest first (what production keeps in the taste profile). */
+export function workspaceRules(techniques?: Iterable<string>): Extracted {
+  return extractRules(VIDEOS.map((v) => v.comment), { techniques });
 }
 
-const textWords = (t: string) => t.split(/\s+/).map(normWord).filter(Boolean);
+/** A planted preference checked on a plan (same shape as a client rule result). */
+export type PrefResult = RuleResult;
+
+/** The four planted preferences as client rules; ids and details are the ones stored in runs/eval rows. */
+export const PLANTED_RULES: ClientRule[] = [
+  { id: "brand-on-screen", check: "must_show", word: "Lumen", source: PLANTED[2] },
+  { id: "no-flash-frame", check: "no_flash", source: PLANTED[3] },
+  { id: "no-guaranteed-on-screen", check: "banned_word", word: "guaranteed", source: PLANTED[5] },
+  { id: "text-max-3-words", check: "max_words", n: 3, source: PLANTED[8] },
+];
 
 /** Check the four planted preferences on a plan. A preference that cannot apply (word never spoken) is skipped. */
 export function memoryCompliance(plan: EditPlan, words: Word[]): PrefResult[] {
-  const spoken = new Set(words.map((w) => normWord(w.word)));
-  const shown = plan.picks.filter((p) => p.text.trim());
-  const out: PrefResult[] = [];
-  const lumenShown = shown.some((p) => textWords(p.text).includes("lumen"));
-  out.push({ id: "brand-on-screen", applies: spoken.has("lumen"), ok: lumenShown, detail: lumenShown ? "Lumen shown" : "Lumen spoken but never shown" });
-  const flashes = plan.picks.filter((p) => p.kind === "technique" && p.id === "flash-frame").length;
-  out.push({ id: "no-flash-frame", applies: true, ok: flashes === 0, detail: `${flashes} flash-frame picks` });
-  const g = shown.filter((p) => textWords(p.text).includes("guaranteed")).length;
-  out.push({ id: "no-guaranteed-on-screen", applies: spoken.has("guaranteed"), ok: g === 0, detail: `${g} picks show "guaranteed"` });
-  const long = shown.filter((p) => textWords(p.text).length > 3).length;
-  out.push({ id: "text-max-3-words", applies: shown.length > 0, ok: long === 0, detail: `${long} of ${shown.length} texts over 3 words` });
-  return out;
+  return checkRules(plan, PLANTED_RULES, words);
 }
