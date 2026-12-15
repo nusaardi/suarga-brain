@@ -66,8 +66,34 @@ Each task has a flat JSON schema, an instruction block, and a code checker. T1 r
 | T3 assets | asset per word from the library or from web candidates | word index out of range, web asset without its exact URL, library asset with a URL |
 | T4 revision | patch operations on an existing plan (remove, swap, shift, set_text, set_knob, set_music) | bad op or knob, then the patched plan goes through the T1 checker |
 | T5 takes | one take per group of repeated takes, plus the group order | take outside its group, two takes for one group, order that skips or repeats a group |
+| T6 client rules | the standing rules in the client's review comments (max_words, must_show, banned_word, no_flash, min_gap, caption_off), each with the video and the sentence it came from | unknown kind, a number out of bounds, a word that is not in its quote, a quote that is not in the cited comment, the same rule twice |
 
 Code: `src/contracts/` (schemas and checkers), `src/plan.ts` (call, check, retry, fallback), `src/fallback.ts`.
+
+### Client rules (T6)
+
+`src/rules/extract.ts` reads the comments oldest first, one sentence at a time, and keeps the standing rules; a later sentence of the same rule replaces it ("five words max" after "three words max") and a few phrasings lift one ("flash frames are fine again", "bring the captions back"). On the mock workspace it finds the four planted rules and nothing in the filler comments. `src/rules/check.ts` holds a plan to them by code: on-screen word counts, the must-show word whenever it is spoken, banned words on screen, flash and strobe techniques, seconds between pick starts (picks on the same word are one moment), caption objects. Its verdicts match the eval's memory score on all 20 transcripts. T6 (`src/contracts/t6-rules.ts`) is the same rule shape for a model, and its checker refuses any rule whose quote is not in the comment it cites.
+
+### Distillation set (`npm run distill`)
+
+`scripts/distill.ts` turns plans the big model got right into chat examples for a small local planner in compact mode (`src/compact-job.ts`): system = the compact line format, user = the style's catalog (ids and short use notes, no library text), the client's rules and the indexed transcript, assistant = the plan as t1-compact lines (no reasons, references or mem lines). An example is kept only if its answer is inside the style's grammar, passes the T1 checker and the client rules, and survives a byte-exact compact round trip. `"` and `\` in on-screen text become `'` and a space, because the grammar forbids them. Identical examples are written once; val is sha256(user message) mod 10 = 0, so one job never straddles the split. Fallback plans go to `synthetic.jsonl`, each line marked `"synthetic": true`. `stats.json` has counts, drop reasons with samples, and token estimates per split.
+
+```
+npm run distill -- --fixtures <suarga>/packages/render-spec/test/fixtures/compile \
+  --index <suarga>/packages/render-spec/test/fixtures/brain/pack-index.json --catalogs <suarga>/packages/render-spec/src/catalog
+npm run distill -- --plans runs/eval/subq-savant-1.4-plans.jsonl --tiers 200k   # eval rows, ids from packs/out
+```
+
+On the 40 compile fixtures: 16 train, 1 val, 18 synthetic; 3 dropped for breaking the client's 3-word limit, 2 motion-demo jobs dropped because the production pack has no motion-demo style. Prompts are about 1,600-1,900 tokens, answers 100-200.
+
+### Local eval (`npm run eval:local`)
+
+`eval/local.ts` plans the 20 eval recordings on a local OpenAI-compatible server (`LOCAL_BASE_URL`, see `.env.example`) in compact mode: the prompt is the distillation prompt, the request carries the style's GBNF grammar (`LOCAL_GRAMMAR_FIELD`, `grammar` for llama.cpp), the answer is read with `parseCompact`, and the T1 checker and the client rules score it. `--attempts 2` retries once with the errors. The harness refuses an endpoint outside this machine or a private network unless `--allow-remote` is given, so it cannot reach a paid API by accident. Rows go to `runs/eval/local-<model>.jsonl`.
+
+```
+LOCAL_BASE_URL=http://127.0.0.1:8080/v1 npm run eval:local -- --cases c01,c03 \
+  --index <suarga>/packages/render-spec/test/fixtures/brain/pack-index.json --catalogs <suarga>/packages/render-spec/src/catalog
+```
 
 ## Measured on Savant
 
@@ -197,6 +223,8 @@ npm run f3 -- --skip-model  # broken-plan test only, no API calls
 npm run t1:modes            # T1 speed by mode: c03 + c05 on pack S, 10 calls
 npm run eval -- subq-savant-1.4 --cases c01   # 1 case x 4 sizes = 4 calls
 npm run eval -- subq-savant-1.4 --full --concurrency 5   # 20 cases x 4 sizes = 80 calls, about 2 h
+npm run distill -- --fixtures <dir> --index <pack-index.json> --catalogs <dir>   # distillation set, no calls
+npm run eval:local -- --cases c01                       # local model, compact mode (LOCAL_BASE_URL)
 npm run typecheck
 npm test
 ```
@@ -209,7 +237,7 @@ In the repo: the model client, the prompt builder, the five contracts with their
 
 Not in the repo: the library the packs are built from, and the built packs in `packs/out/` (27 MB). The library is Suarga's working material: style catalogs, 185 reference breakdowns, a 37,608-item asset index and 11,736 hooks collected from public videos. It stays private, so `npm run packs` needs the library folders (paths set in `.env`) and does not run from a clean clone. `packs/samples/hooks-sample.tsv` shows the hook bank's columns with five made-up rows.
 
-From a clean clone, without the library and without a key, these run: `npm install`, `npm run typecheck`, and the contract schema tests (`node --test test/schema.test.ts`). The other tests, `npm run f3 -- --skip-model` and `npm run eval -- <model> --report` read `packs/out/library.json`.
+From a clean clone, without the library and without a key, these run: `npm install`, `npm run typecheck`, the contract schema tests (`node --test test/schema.test.ts`), and the client rules, distillation and local eval tests (`node --test test/rules.test.ts test/distill.test.ts test/local.test.ts`, on a made-up mini library in `test/fixtures/`; `SUARGA_RENDER_SPEC=<suarga>/packages/render-spec` adds the real compile fixtures). The other tests, `npm run f3 -- --skip-model` and `npm run eval -- <model> --report` read `packs/out/library.json`.
 
 ### Re-run the eval with your own key
 
@@ -243,9 +271,11 @@ The brain talks to any OpenAI-compatible Chat Completions endpoint. Set in `.env
 ## Layout
 
 - `src/` model client, providers, prompt builder, plan checker, fallback, logs
-- `src/contracts/` T1 to T5 schemas, instructions and checkers
+- `src/contracts/` T1 to T6 schemas, instructions and checkers
+- `src/rules/` client rules: extraction from comments and the plan checker
+- `src/compact-job.ts`, `src/distill.ts`, `src/local.ts`, `src/pack-index.ts` compact prompt, distillation, local model client, ids from the pack index
 - `packs/` pack builder, manifest, keyword filter for the 32k size
 - `eval/` 20 cases, workspace memory, size tiers, runner, `RESULTS.md`
-- `scripts/` ping, probes, F3 run
+- `scripts/` ping, probes, F3 run, distillation set
 - `test/` unit tests (no API calls)
 - `runs/`, `packs/out/` local output, not committed

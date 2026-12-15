@@ -16,7 +16,9 @@
     "probe:4m": "node scripts/probe.ts 4m",
     "f3": "node scripts/f3.ts",
     "t1:modes": "node scripts/t1-modes.ts",
-    "eval": "node eval/run.ts"
+    "eval": "node eval/run.ts",
+    "eval:local": "node eval/local.ts",
+    "distill": "node scripts/distill.ts"
   },
   "engines": {
     "node": ">=20"

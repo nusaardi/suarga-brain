@@ -2,6 +2,7 @@
 // comments. Four preferences are planted early (videos 2-8) and never repeated, so they only reach the
 // model when the whole history fits in context. Each preference is checked mechanically on the plan.
 import type { EditPlan } from "../src/contracts/t1-plan.ts";
+import type { ClientComment } from "../src/rules/types.ts";
 import { normWord, type Word } from "../src/transcript.ts";
 
 export interface PastVideo {
@@ -49,6 +50,9 @@ export const VIDEOS: PastVideo[] = TITLES.map((title, i) => {
     comment: PLANTED[n] ?? FILLER[(i * 7) % FILLER.length]!,
   };
 });
+
+/** The client's comments in time order, for the rule extractor (src/rules/extract.ts) and T6. */
+export const clientComments = (lastN = VIDEOS.length): ClientComment[] => VIDEOS.slice(-lastN).map((v) => ({ video: v.n, text: v.comment }));
 
 /**
  * Workspace memory as the model reads it. `lastN` keeps only the most recent videos: the 32k tier gets the
