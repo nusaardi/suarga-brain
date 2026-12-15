@@ -5,6 +5,7 @@
 // it was trained on.
 import { T1_COMPACT_INSTRUCTIONS } from "./contracts/t1-compact.ts";
 import { styleIds, type StyleIds } from "./grammar.ts";
+import type { EditPlan, Pick } from "./contracts/t1-plan.ts";
 import type { Library } from "./library.ts";
 import type { Message } from "./model.ts";
 import { buildMessages, fitPack, packText } from "./prompt.ts";
@@ -67,6 +68,38 @@ export function compactCatalog(lib: Library, style: string, pack: string, scope:
   lines.push("", "FORMATS", ...ids.formats.map((id) => `${id}: ${short(formatLines.get(`format:${id}`)?.nama, 40)}`));
   if (ids.hookFormulas.length) lines.push("", "HOOK FORMULAS", ...ids.hookFormulas.map((id) => `${id}: ${short(formatLines.get(`hook-formula:${id}`)?.rumus, 80)}`));
   return { ids, text: lines.join("\n") };
+}
+
+/** Text a compact line can carry: `"` becomes `'`, `\` becomes `/`, whitespace collapsed, at most `max` chars (whole words). */
+export function compactText(s: string, max: number): string {
+  let t = s.replace(/"/g, "'").replace(/\\/g, "/").replace(/\s+/g, " ").trim();
+  if (t.length > max) t = t.slice(0, max + 1).replace(/\s+\S*$/, "").slice(0, max).trim();
+  return t;
+}
+
+/**
+ * A plan made writable under the grammar: texts and memory lines cleaned (compactText), "why" and refs
+ * dropped, picks whose id the grammar leaves out (no render template, not in the pack) dropped, at most
+ * `maxPicks` picks. `dropped` names what was removed so callers can count it.
+ */
+export function grammarSafe(plan: EditPlan, ids: StyleIds, maxPicks = 80): { plan: EditPlan; dropped: string[] } {
+  const allowed = { object: new Set(ids.objects), technique: new Set(ids.techniques) };
+  const dropped: string[] = [];
+  const picks: Pick[] = [];
+  for (const p of plan.picks) {
+    if (!allowed[p.kind].has(p.id)) {
+      dropped.push(`${p.kind} ${p.id}`);
+      continue;
+    }
+    if (picks.length >= maxPicks) {
+      dropped.push("pick over the limit");
+      continue;
+    }
+    picks.push({ word_i: p.word_i, end_i: p.end_i, kind: p.kind, id: p.id, text: compactText(p.text, 60), ref: "" });
+  }
+  const memory_used = (plan.memory_used ?? []).map((m) => compactText(m, 120)).filter(Boolean).slice(0, 20);
+  const hook_formula = ids.hookFormulas.includes(plan.hook_formula) ? plan.hook_formula : "";
+  return { plan: { style: plan.style, format_id: plan.format_id, hook_formula, picks, memory_used }, dropped };
 }
 
 /** The client rules as a memory block ("" when there are none). */

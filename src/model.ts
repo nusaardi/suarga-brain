@@ -1,5 +1,5 @@
 // Provider-neutral model client: OpenAI-compatible Chat Completions, streamed, with a flat JSON-schema
-// answer. Transport errors (429, 5xx, network) are retried here; answers that fail the schema or the plan
+// answer, or plain text constrained by a GBNF grammar for a local model (t1-compact). Transport errors (429, 5xx, network) are retried here; answers that fail the schema or the plan
 // checker are retried one level up (src/plan.ts), because that retry changes the prompt.
 //
 // node:https is used instead of fetch: fetch's client gives up after ~300 s without a byte, and a
@@ -19,8 +19,11 @@ export interface Message {
 export interface CallOptions {
   task: string;
   messages: Message[];
-  schema: JsonSchema;
-  schemaName: string;
+  /** JSON answer: sent as `response_format: json_schema` and validated. Leave out for a text answer. */
+  schema?: JsonSchema;
+  schemaName?: string;
+  /** Text answer: a GBNF grammar sent as the `grammar` field (llama.cpp server; others may ignore it). */
+  grammar?: string;
   model?: string | ResolvedModel;
   /** Free-form label stored with the call (case id, pack size, ...). */
   tag?: string;
@@ -99,7 +102,7 @@ function post(url: string, apiKey: string, body: string, timeoutMs: number): Pro
         headers: {
           "content-type": "application/json",
           accept: "text/event-stream",
-          authorization: `Bearer ${apiKey}`,
+          ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
           "content-length": Buffer.byteLength(body),
         },
       },
@@ -174,8 +177,9 @@ export async function callModel<T = unknown>(o: CallOptions): Promise<CallResult
     messages: o.messages,
     stream: true,
     stream_options: { include_usage: true },
-    response_format: { type: "json_schema", json_schema: { name: o.schemaName, strict: true, schema: wireSchema(o.schema) } },
   };
+  if (o.schema) body.response_format = { type: "json_schema", json_schema: { name: o.schemaName ?? "answer", strict: true, schema: wireSchema(o.schema) } };
+  if (o.grammar) body.grammar = o.grammar;
   if (model.reasoningEffort) body.reasoning_effort = model.reasoningEffort;
   // Savant caps reasoning + answer with `max_tokens` (its docs say not to send max_completion_tokens).
   if (o.maxOutputTokens) body.max_tokens = o.maxOutputTokens;
@@ -232,7 +236,9 @@ export async function callModel<T = unknown>(o: CallOptions): Promise<CallResult
   const text = s?.content ?? "";
   if (!error) {
     if (s?.finishReason === "length") schemaErrors = ["reply cut off (finish_reason=length)"];
-    else {
+    else if (!o.schema) {
+      if (!text.trim()) schemaErrors = ["empty reply"];
+    } else {
       try {
         data = parseJson(text);
         schemaErrors = validate(o.schema, data);

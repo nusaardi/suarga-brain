@@ -8,6 +8,13 @@
 //   BRAIN_API_KEY   key; falls back to the provider's own variable (SUBQ_API_KEY for subq)
 // A model missing from MODELS can still be used: give BRAIN_CONTEXT, BRAIN_PRICE_IN, BRAIN_PRICE_OUT,
 // BRAIN_PRICE_CACHED (USD per million tokens) and BRAIN_IMAGES=1 if it accepts images.
+//
+// A local model (llama.cpp llama-server, vLLM, Ollama, LM Studio: any OpenAI-compatible server) is the
+// "local" provider: BRAIN_PROVIDER=local, or localModel() directly (eval/local.ts). Its settings:
+//   LOCAL_BASE_URL  e.g. http://127.0.0.1:8080/v1                     (required)
+//   LOCAL_MODEL     model name the server expects                      (default "local")
+//   LOCAL_API_KEY   only if the server asks for one
+//   LOCAL_CONTEXT   context window in tokens                           (default 32768)
 import { loadEnv } from "./env.ts";
 
 export interface ProviderSpec {
@@ -39,6 +46,7 @@ export const PROVIDERS: Record<string, ProviderSpec> = {
   openrouter: { id: "openrouter", baseUrl: "https://openrouter.ai/api/v1", keyEnv: "OPENROUTER_API_KEY" },
   gemini: { id: "gemini", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", keyEnv: "GEMINI_API_KEY" },
   custom: { id: "custom", baseUrl: "", keyEnv: "BRAIN_API_KEY" },
+  local: { id: "local", baseUrl: "", keyEnv: "LOCAL_API_KEY" },
 };
 
 export const MODELS: Record<string, ModelSpec> = {
@@ -81,9 +89,24 @@ export interface ResolvedModel {
 
 const num = (v: string | undefined) => (v !== undefined && v !== "" && Number.isFinite(Number(v)) ? Number(v) : undefined);
 
+/** A model on a local OpenAI-compatible server, from LOCAL_* settings (pure: reads only `env`). Free. */
+export function localModel(env: NodeJS.ProcessEnv = process.env, modelId?: string): ResolvedModel {
+  const baseUrl = (env.LOCAL_BASE_URL ?? "").replace(/\/+$/, "");
+  if (!baseUrl) throw new Error("LOCAL_BASE_URL is not set (for llama-server: http://127.0.0.1:8080/v1).");
+  const model: ModelSpec = {
+    id: modelId || env.LOCAL_MODEL || "local",
+    provider: "local",
+    context: num(env.LOCAL_CONTEXT) ?? 32_768,
+    price: { in: 0, cachedIn: 0, out: 0 },
+    images: false,
+  };
+  return { model, baseUrl, apiKey: env.LOCAL_API_KEY ?? "", provider: "local" };
+}
+
 /** Resolve the model to call. `modelId` (e.g. from a CLI flag) wins over BRAIN_MODEL. */
 export function resolveModel(modelId?: string): ResolvedModel {
   loadEnv();
+  if (process.env.BRAIN_PROVIDER === "local") return localModel(process.env, modelId);
   const id = modelId || process.env.BRAIN_MODEL || process.env.SUBQ_MODEL || "subq-savant-1.4";
   const known = MODELS[id];
   const providerId = process.env.BRAIN_PROVIDER || known?.provider || "subq";

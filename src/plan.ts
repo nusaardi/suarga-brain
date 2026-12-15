@@ -1,7 +1,11 @@
 // Plan one edit: ask the model (attempt 1), check; on failure ask once more with the checker's errors
 // appended at the END of the prompt (the library prefix stays byte-identical, so it is still cached);
 // if attempt 2 fails too, use the automatic plan. Every attempt is returned for the eval.
+// Compact mode is for a small local model: it reads one style's short catalog (src/compact-prompt.ts)
+// instead of the library, answers in t1-compact lines under a grammar, and is checked the same way.
 import { checkPlan, type CheckResult } from "./check.ts";
+import { compactCatalog, compactMessages } from "./compact-prompt.ts";
+import { parseCompact, T1_COMPACT_INSTRUCTIONS } from "./contracts/t1-compact.ts";
 import { T1_INSTRUCTIONS, T1_INSTRUCTIONS_DIRECT, T1_INSTRUCTIONS_LEAN, T1_SCHEMA, T1_SCHEMA_LEAN, type EditPlan } from "./contracts/t1-plan.ts";
 import { fallbackPlan } from "./fallback.ts";
 import type { Library } from "./library.ts";
@@ -12,6 +16,7 @@ import type { CallRecord } from "./log.ts";
 import { packScope } from "./scope.ts";
 import { renderTranscript, sentences, type Word } from "./transcript.ts";
 import type { JsonSchema } from "./schema.ts";
+import type { ClientRule } from "./rules/extract.ts";
 
 /**
  * How T1 asks the model. Savant always reasons, and on T1 most of the wall time is reasoning, not
@@ -26,6 +31,8 @@ export interface T1Mode {
   parts: number;
   /** Start part 1 alone and the other parts this much later, so they can reuse its cached prefix. */
   staggerMs?: number;
+  /** t1-compact answer from the short style catalog (use with compactWriter); `schema` is then unused. */
+  compact?: boolean;
 }
 
 export const T1_MODES: Record<string, T1Mode> = {
@@ -33,6 +40,7 @@ export const T1_MODES: Record<string, T1Mode> = {
   direct: { name: "direct", instructions: T1_INSTRUCTIONS_DIRECT, schema: T1_SCHEMA, parts: 1 },
   lean: { name: "lean", instructions: T1_INSTRUCTIONS_LEAN, schema: T1_SCHEMA_LEAN, maxOutputTokens: 6000, parts: 1 },
   split: { name: "split", instructions: T1_INSTRUCTIONS_LEAN, schema: T1_SCHEMA_LEAN, parts: 3, staggerMs: 3000 },
+  compact: { name: "compact", instructions: T1_COMPACT_INSTRUCTIONS, schema: T1_SCHEMA, parts: 1, compact: true },
 };
 
 /**
@@ -91,6 +99,30 @@ export function modelWriter(model: ResolvedModel, meta: { task?: string; tag?: s
   };
 }
 
+/**
+ * A writer for compact mode: plain text under `grammar` (GBNF, src/grammar.ts compactGrammar), read back
+ * with parseCompact. A reply with lines that cannot be read counts as a failed attempt, with those lines
+ * as the error the retry sees.
+ */
+export function compactWriter(model: ResolvedModel, meta: { grammar?: string; tag?: string; pack?: string; maxOutputTokens?: number; log?: boolean } = {}): PlanWriter {
+  return async (messages, attempt) => {
+    const r = await callModel({
+      task: "t1-compact",
+      tag: `${meta.tag ?? ""}@compact#${attempt}`,
+      pack: meta.pack,
+      messages,
+      model,
+      ...(meta.grammar ? { grammar: meta.grammar } : {}),
+      ...(meta.maxOutputTokens ? { maxOutputTokens: meta.maxOutputTokens } : {}),
+      ...(meta.log === false ? { log: false } : {}),
+    });
+    if (!r.ok) return { plan: null, record: r.record, error: r.record.error ?? "no answer" };
+    const parsed = parseCompact(r.text);
+    if (parsed.errors.length) return { plan: null, record: r.record, error: `compact lines not readable: ${parsed.errors.slice(0, 5).join("; ")}` };
+    return { plan: parsed.plan, record: r.record };
+  };
+}
+
 /** Split word indexes into `n` runs of whole sentences with about the same number of words. */
 export function splitParts(words: Word[], n: number): [number, number][] {
   const sents = sentences(words);
@@ -124,16 +156,23 @@ export function mergeParts(style: string, parts: [number, number][], plans: Edit
   };
 }
 
-export async function planEdit(o: { job: PlanJob; library: string; memory?: string; lib: Library; writer: PlanWriter; attempts?: number; mode?: T1Mode }): Promise<PlanResult> {
+/**
+ * `library` is the pack the plan is checked against; full modes also send it as the prompt. `rules` are
+ * client rules for compact mode, written as explicit lines (full modes carry them in `memory`).
+ */
+export async function planEdit(o: { job: PlanJob; library: string; memory?: string; rules?: ClientRule[]; lib: Library; writer: PlanWriter; attempts?: number; mode?: T1Mode }): Promise<PlanResult> {
   const mode = o.mode ?? T1_DEFAULT;
   const scope = packScope(o.library);
+  const catalog = mode.compact ? compactCatalog(o.lib, o.job.style, o.library, scope).text : "";
   const ctx = { lib: o.lib, scope, words: o.job.words, style: o.job.style };
   const attempts: Attempt[] = [];
   const parts = splitParts(o.job.words, mode.parts);
   let feedback = "";
   for (let n = 1; n <= (o.attempts ?? 2); n++) {
     let r: { plan: EditPlan | null; error?: string; record?: CallRecord; records?: CallRecord[] };
-    if (parts.length === 1) {
+    if (mode.compact) {
+      r = await o.writer(compactMessages({ catalog, rules: o.rules, memory: o.memory, job: jobText(o.job) + feedback }), n);
+    } else if (parts.length === 1) {
       const messages = buildMessages({ library: o.library, memory: o.memory, instructions: mode.instructions, job: jobText(o.job) + feedback });
       r = await o.writer(messages, n);
     } else {

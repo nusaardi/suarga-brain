@@ -78,6 +78,49 @@ export function enumSchema(ids: StyleIds): JsonSchema {
   return s;
 }
 
+/**
+ * Lines of compact text the grammar for these ids would not produce (same order and bounds as
+ * compactGrammar), for checking training data without a GBNF engine. Empty = the grammar accepts it.
+ */
+export function compactLineErrors(text: string, ids: StyleIds, maxPicks = 80): string[] {
+  const errors: string[] = [];
+  if (!text.endsWith("\n")) errors.push("text does not end with a newline");
+  const lines = text.split("\n").slice(0, -1);
+  const sets = { o: new Set(ids.objects), t: new Set(ids.techniques), r: new Set(ids.refs) };
+  const at = (k: number) => `line ${k + 1}`;
+  let k = 0;
+  if (lines[k] !== `style ${ids.style}`) errors.push(`${at(k)}: expected "style ${ids.style}"`);
+  k++;
+  const fmt = /^format (.+)$/.exec(lines[k] ?? "");
+  if (!fmt || !ids.formats.includes(fmt[1]!)) errors.push(`${at(k)}: expected a format id`);
+  k++;
+  const hook = /^hook (.+)$/.exec(lines[k] ?? "");
+  if (hook) {
+    if (!ids.hookFormulas.includes(hook[1]!)) errors.push(`${at(k)}: "${hook[1]}" is not a hook formula id`);
+    k++;
+  }
+  let mems = 0;
+  while (k < lines.length && lines[k]!.startsWith("mem ")) {
+    if (lines[k]!.length - 4 > 120 || lines[k]!.length === 4) errors.push(`${at(k)}: mem must be 1-120 characters`);
+    mems++;
+    k++;
+  }
+  if (mems > 20) errors.push(`${mems} mem lines (at most 20)`);
+  const PICK = /^(0|[1-9]\d{0,4})(?:-(0|[1-9]\d{0,4}))? ([ot]) ([^\s"]+)(?: "([^"\\\n]{1,60})")?(?: r:(\S+))?$/;
+  const picks = lines.length - k;
+  if (picks < 1 || picks > maxPicks) errors.push(`${picks} pick lines (1-${maxPicks})`);
+  for (; k < lines.length; k++) {
+    const m = PICK.exec(lines[k]!);
+    if (!m) {
+      errors.push(`${at(k)}: not a grammar pick line: ${lines[k]!.slice(0, 80)}`);
+      continue;
+    }
+    if (!sets[m[3] as "o" | "t"].has(m[4]!)) errors.push(`${at(k)}: ${m[3]} ${m[4]} is not allowed`);
+    if (m[6] !== undefined && !sets.r.has(m[6])) errors.push(`${at(k)}: ref ${m[6]} is not allowed`);
+  }
+  return errors;
+}
+
 /** Ids a plan uses that the grammar for these ids would not let a model write (for tests and reports). */
 export function outsideGrammar(picks: Pick[], ids: StyleIds): string[] {
   const obj = new Set(ids.objects);
