@@ -6,6 +6,7 @@ import { compactCatalog, compactMessages, compactText, grammarSafe } from "../sr
 import { parseCompact, serializeCompact } from "../src/contracts/t1-compact.ts";
 import { fallbackPlan } from "../src/fallback.ts";
 import { compactGrammar, compactLineErrors } from "../src/grammar.ts";
+import { compactPrompt, jobText } from "../src/plan.ts";
 import { localModel } from "../src/providers.ts";
 import { localReport, runLocalEval, type LocalRow } from "../eval/local.ts";
 import { PLANTED_RULES } from "../eval/workspace.ts";
@@ -111,6 +112,28 @@ test("local eval: unreadable lines fail attempt 1, the retry sees why", async ()
   } finally {
     await srv.close();
   }
+});
+
+test("same prompt and grammar in training data and in the local eval", async () => {
+  let seen: { messages: unknown; grammar: string } | undefined;
+  await runLocalEval({
+    model: localModel({ LOCAL_BASE_URL: "http://127.0.0.1:9/v1" }),
+    cases: [c01],
+    lib,
+    library: S,
+    rules: PLANTED_RULES,
+    attempts: 1,
+    writer: (_c, grammar) => async (messages) => {
+      seen = { messages, grammar };
+      return { plan: null, error: "stub" };
+    },
+  });
+  const job = { id: c01.id, style: c01.style, words: c01.words };
+  const p = compactPrompt({ job, library: S, lib, rules: PLANTED_RULES });
+  assert.deepEqual(seen?.messages, p.messages);
+  assert.equal(seen?.grammar, compactGrammar(p.ids));
+  assert.deepEqual(p.ids, compactCatalog(lib, c01.style, S, scopeS).ids);
+  assert.deepEqual(p.messages, compactMessages({ catalog: compactCatalog(lib, c01.style, S, scopeS).text, rules: PLANTED_RULES, job: jobText(job) }));
 });
 
 test("local report: pass@1 and client rules against Savant 200k", () => {

@@ -6,12 +6,12 @@
 // is not touched). Savant rows come from runs/eval/subq-savant-1.4.jsonl, latest 200k row per case.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { compactCatalog, compactLibrary } from "../src/compact-prompt.ts";
+import { compactLibrary } from "../src/compact-prompt.ts";
 import { ROOT, loadEnv } from "../src/env.ts";
 import { compactGrammar } from "../src/grammar.ts";
 import { loadLibrary, type Library } from "../src/library.ts";
 import { writeRun } from "../src/log.ts";
-import { compactWriter, planEdit, T1_MODES, type PlanWriter } from "../src/plan.ts";
+import { compactPrompt, compactWriter, planEdit, T1_MODES, type PlanWriter } from "../src/plan.ts";
 import { localModel, type ResolvedModel } from "../src/providers.ts";
 import type { ClientRule } from "../src/rules/extract.ts";
 import { packScope } from "../src/scope.ts";
@@ -59,9 +59,10 @@ export async function runLocalEval(o: {
   const scope = packScope(o.library);
   const rows: LocalRow[] = [];
   for (const c of o.cases) {
-    const grammar = compactGrammar(compactCatalog(o.lib, c.style, o.library, scope).ids);
+    const job = { id: c.id, style: c.style, words: c.words };
+    const grammar = compactGrammar(compactPrompt({ job, library: o.library, lib: o.lib, scope }).ids);
     const writer = o.writer?.(c, grammar) ?? compactWriter(o.model, { grammar: o.grammar === false ? undefined : grammar, tag: `local:${c.id}`, pack: "compact", log: o.log });
-    const r = await planEdit({ job: { id: c.id, style: c.style, words: c.words }, library: o.library, rules: o.rules, lib: o.lib, writer, attempts: o.attempts ?? 2, mode: T1_MODES.compact });
+    const r = await planEdit({ job, library: o.library, rules: o.rules, lib: o.lib, writer, attempts: o.attempts ?? 2, mode: T1_MODES.compact });
     const first = r.attempts[0];
     rows.push({
       at: new Date().toISOString(),

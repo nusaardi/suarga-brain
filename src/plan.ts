@@ -13,7 +13,8 @@ import { callModel, type Message } from "./model.ts";
 import { buildMessages } from "./prompt.ts";
 import type { ResolvedModel } from "./providers.ts";
 import type { CallRecord } from "./log.ts";
-import { packScope } from "./scope.ts";
+import { packScope, type PackScope } from "./scope.ts";
+import type { StyleIds } from "./grammar.ts";
 import { renderTranscript, sentences, type Word } from "./transcript.ts";
 import type { JsonSchema } from "./schema.ts";
 import type { ClientRule } from "./rules/extract.ts";
@@ -157,13 +158,21 @@ export function mergeParts(style: string, parts: [number, number][], plans: Edit
 }
 
 /**
+ * The compact-mode prompt and the ids its grammar allows. Training data (scripts/distill.ts), the local eval
+ * and planEdit all build it here, so the small model is measured on the prompt it was trained on.
+ */
+export function compactPrompt(o: { job: PlanJob; library: string; lib: Library; rules?: ClientRule[]; memory?: string; scope?: PackScope; feedback?: string }): { ids: StyleIds; messages: Message[] } {
+  const c = compactCatalog(o.lib, o.job.style, o.library, o.scope ?? packScope(o.library));
+  return { ids: c.ids, messages: compactMessages({ catalog: c.text, rules: o.rules, memory: o.memory, job: jobText(o.job) + (o.feedback ?? "") }) };
+}
+
+/**
  * `library` is the pack the plan is checked against; full modes also send it as the prompt. `rules` are
  * client rules for compact mode, written as explicit lines (full modes carry them in `memory`).
  */
 export async function planEdit(o: { job: PlanJob; library: string; memory?: string; rules?: ClientRule[]; lib: Library; writer: PlanWriter; attempts?: number; mode?: T1Mode }): Promise<PlanResult> {
   const mode = o.mode ?? T1_DEFAULT;
   const scope = packScope(o.library);
-  const catalog = mode.compact ? compactCatalog(o.lib, o.job.style, o.library, scope).text : "";
   const ctx = { lib: o.lib, scope, words: o.job.words, style: o.job.style };
   const attempts: Attempt[] = [];
   const parts = splitParts(o.job.words, mode.parts);
@@ -171,7 +180,7 @@ export async function planEdit(o: { job: PlanJob; library: string; memory?: stri
   for (let n = 1; n <= (o.attempts ?? 2); n++) {
     let r: { plan: EditPlan | null; error?: string; record?: CallRecord; records?: CallRecord[] };
     if (mode.compact) {
-      r = await o.writer(compactMessages({ catalog, rules: o.rules, memory: o.memory, job: jobText(o.job) + feedback }), n);
+      r = await o.writer(compactPrompt({ ...o, scope, feedback }).messages, n);
     } else if (parts.length === 1) {
       const messages = buildMessages({ library: o.library, memory: o.memory, instructions: mode.instructions, job: jobText(o.job) + feedback });
       r = await o.writer(messages, n);

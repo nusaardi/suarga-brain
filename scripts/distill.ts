@@ -14,14 +14,14 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { findTokenizer } from "../src/bpe.ts";
 import { checkPlan } from "../src/check.ts";
-import { compactCatalog, compactLibrary, compactMessages, grammarSafe } from "../src/compact-prompt.ts";
+import { compactLibrary, grammarSafe } from "../src/compact-prompt.ts";
 import { parseCompact, serializeCompact } from "../src/contracts/t1-compact.ts";
 import type { EditPlan } from "../src/contracts/t1-plan.ts";
 import { ROOT } from "../src/env.ts";
 import { fallbackPlan } from "../src/fallback.ts";
 import { compactLineErrors } from "../src/grammar.ts";
 import { loadLibrary } from "../src/library.ts";
-import { jobText } from "../src/plan.ts";
+import { compactPrompt, jobText } from "../src/plan.ts";
 import { checkRules, rulesFollowed } from "../src/rules/check.ts";
 import { describeRule, type ClientRule } from "../src/rules/extract.ts";
 import { packScope } from "../src/scope.ts";
@@ -56,7 +56,8 @@ const hashOf = (s: string) => createHash("sha256").update(s).digest("hex");
 /** One example, or the reason the plan cannot be one. */
 function build(c: EvalCase, plan: EditPlan, rs: ClientRule[]): { example?: Omit<Example, "tier">; reason?: string } {
   if (plan.style !== c.style) return { reason: "style differs from the job" };
-  const { ids, text: catalog } = compactCatalog(lib, c.style, pack, scope);
+  const jobIn = { id: c.id, style: c.style, words: c.words };
+  const { ids, messages: prompt } = compactPrompt({ job: jobIn, library: pack, lib, rules: rs, scope });
   const safe = grammarSafe(plan, ids).plan;
   const ruleResults = checkRules(safe, rs, c.words);
   // The mem lines name the client rules the plan applies (the small model never sees the 30-video memory).
@@ -69,8 +70,8 @@ function build(c: EvalCase, plan: EditPlan, rs: ClientRule[]): { example?: Omit<
   if (compactLineErrors(answer, ids).length) return { reason: "grammar rejects a line" };
   if (!checkPlan(safe, { lib, scope, words: c.words, style: c.style }).ok) return { reason: "checker rejects it" };
   if (!rulesFollowed(ruleResults)) return { reason: "breaks a client rule" };
-  const job = jobText({ id: c.id, style: c.style, words: c.words });
-  const messages = [...compactMessages({ catalog, rules: rs, job }), { role: "assistant" as const, content: answer }];
+  const job = jobText(jobIn);
+  const messages = [...prompt, { role: "assistant" as const, content: answer }];
   return { example: { job: hashOf(`${c.style}\n${job}\n${rs.map(describeRule).join("\n")}`), case: c.id, messages: messages as Example["messages"] } };
 }
 
