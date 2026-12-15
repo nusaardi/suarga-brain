@@ -66,8 +66,11 @@ Each task has a flat JSON schema, an instruction block, and a code checker. T1 r
 | T3 assets | asset per word from the library or from web candidates | word index out of range, web asset without its exact URL, library asset with a URL |
 | T4 revision | patch operations on an existing plan (remove, swap, shift, set_text, set_knob, set_music) | bad op or knob, then the patched plan goes through the T1 checker |
 | T5 takes | one take per group of repeated takes, plus the group order | take outside its group, two takes for one group, order that skips or repeats a group |
+| T6 client rules | one standing rule (or `none`) per client comment the patterns could not read | comment that does not exist or has no item, `must_show`/`banned_word` without one word, `max_words` outside 1-20, `min_gap` without seconds, unknown technique id |
 
 Code: `src/contracts/` (schemas and checkers), `src/plan.ts` (call, check, retry, fallback), `src/fallback.ts`.
+
+Client rules come from the workspace's past comments. `src/rules/extract.ts` reads the common ones with patterns (`max_words`, `must_show`, `banned_word`, `no_flash`, `no_technique`, `min_gap`, `caption_off`); T6 turns the rest into the same shape. `src/rules/check.ts` checks every rule on a plan in code, so a rule is followed or not whatever model wrote the plan.
 
 ## Measured on Savant
 
@@ -197,6 +200,8 @@ npm run f3 -- --skip-model  # broken-plan test only, no API calls
 npm run t1:modes            # T1 speed by mode: c03 + c05 on pack S, 10 calls
 npm run eval -- subq-savant-1.4 --cases c01   # 1 case x 4 sizes = 4 calls
 npm run eval -- subq-savant-1.4 --full --concurrency 5   # 20 cases x 4 sizes = 80 calls, about 2 h
+npm run compact:tokens      # plan sizes in Qwen tokens (needs models/qwen/tokenizer.json)
+npm run distill             # training data for a small model, runs/distill/
 npm run typecheck
 npm test
 ```
@@ -221,6 +226,34 @@ From a clean clone, without the library and without a key, these run: `npm insta
 
 Any other OpenAI-compatible model works the same way (next section), as long as its context holds the size you ask for; use `--sizes 32k,200k` for smaller models.
 
+## Preparing a small local model
+
+The goal is a small model (Qwen class, 4B to 8B) that runs on a laptop with llama.cpp and writes T1 plans as well as Savant does at 200k. Three pieces are ready; the model and its tokenizer are not in the repo (`models/` is ignored).
+
+**t1-compact.** The plan is written as short lines instead of JSON: one style line, the format id, an optional hook id, `mem` lines, then one line per pick (`<word>[-<word>] <o|t> <id> ["text"] [r:<ref>]`). `src/grammar.ts` builds a GBNF grammar per style from the catalog the model is given, so llama.cpp can only produce ids that exist. Objects with no render template for the style (`src/renderable.ts`) are left out of the grammar and of the catalog. `parseCompact` turns the lines back into an EditPlan, and the plan goes through the same checker as a JSON plan.
+
+**Token counts.** `npm run compact:tokens` counts the stored plans as JSON (with and without `why`) and as t1-compact, plus the catalog prompt per style, with Qwen's own tokenizer. `src/bpe.ts` reads `tokenizer.json` (byte-level BPE) without any dependency. Put the file at `models/qwen/tokenizer.json`, or pass `--tokenizer <path>`, or set `QWEN_TOKENIZER`. Without it the command stops with a message and exit code 1.
+
+**Training data.** `npm run distill` turns the stored Savant plans in `runs/eval/` into chat examples in `messages` form: system = the compact catalog for the style, user = the client rules + the task + the job, assistant = the plan in t1-compact. A plan is kept only if it survives every gate: ids inside the catalog, the lines parse back to the same plan, the grammar accepts every line, the plan checker passes, and every client rule is followed. Quotes become `'` and backslashes `/` so the text fits the grammar. Jobs are deduplicated by hash (the larger context wins), and the split is by hash: val when the hash mod 10 is 0. Output in `runs/distill/`: `train.jsonl`, `val.jsonl`, `synthetic.jsonl` (fallback plans, marked `synthetic: true`, kept apart) and `stats.json` with counts, drop reasons and sizes.
+
+**Local eval.** `npm run eval:local` runs the eval cases against a local OpenAI-compatible server in compact mode (`T1_MODES.compact` in `src/plan.ts`): the grammar goes in the request's `grammar` field (llama-server reads it), the answer is parsed, checked and retried like any plan. The report compares pass@1 and client-rule compliance with the latest Savant 200k row for each case.
+
+```
+llama-server -m models/qwen/<model>.gguf -c 32768 --port 8080
+LOCAL_BASE_URL=http://127.0.0.1:8080/v1 LOCAL_MODEL=qwen3-4b-suarga npm run eval:local -- --cases c01,c02
+```
+
+| Variable | Meaning |
+|---|---|
+| `LOCAL_BASE_URL` | server URL ending in `/v1` (required) |
+| `LOCAL_MODEL` | model name in the report (default `local`) |
+| `LOCAL_API_KEY` | only if the server asks for one |
+| `LOCAL_CONTEXT` | context length (default 32768) |
+
+Options: `--cases`, `--attempts` (default 2), `--no-grammar` (to see what the model writes unguided). Results go to `runs/eval/local-<model>.jsonl` and `.md`; `eval/RESULTS.md` is not touched. `BRAIN_PROVIDER=local` sends the rest of the brain to the same server.
+
+The eval also has a `32k+rules` size: the 32k pack with the client rules written into the memory, which is what the small model gets. It runs only when named (`--sizes 32k+rules`).
+
 ### Switching models
 
 The brain talks to any OpenAI-compatible Chat Completions endpoint. Set in `.env`:
@@ -243,9 +276,11 @@ The brain talks to any OpenAI-compatible Chat Completions endpoint. Set in `.env
 ## Layout
 
 - `src/` model client, providers, prompt builder, plan checker, fallback, logs
-- `src/contracts/` T1 to T5 schemas, instructions and checkers
+- `src/contracts/` T1 to T6 schemas, instructions and checkers
+- `src/rules/` client rules: extraction from comments and code checks
+- `src/grammar.ts`, `src/compact-prompt.ts`, `src/bpe.ts`, `src/renderable.ts` t1-compact format, grammar, compact prompt, tokenizer reader, render templates
 - `packs/` pack builder, manifest, keyword filter for the 32k size
 - `eval/` 20 cases, workspace memory, size tiers, runner, `RESULTS.md`
-- `scripts/` ping, probes, F3 run
+- `scripts/` ping, probes, F3 run, `compact-tokens`, `distill`
 - `test/` unit tests (no API calls)
 - `runs/`, `packs/out/` local output, not committed
