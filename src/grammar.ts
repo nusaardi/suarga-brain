@@ -1,10 +1,11 @@
 // Constrained decoding for a local model: per style, the only ids it may write are the ones the checker
-// accepts for that style and pack. Two forms from one id list:
+// accepts for that style and pack and the renderer can draw (src/renderable.ts). Two forms from one id list:
 //   - GBNF (llama.cpp grammar) for the t1-compact line format;
 //   - a T1 JSON schema whose ids are enums, for servers that take `response_format: json_schema`.
 // The checker still runs afterwards (spans, spoken text and overlaps are not grammar questions).
 import { T1_SCHEMA, type Pick } from "./contracts/t1-plan.ts";
 import type { Library } from "./library.ts";
+import { renderable } from "./renderable.ts";
 import type { JsonSchema } from "./schema.ts";
 import type { PackScope } from "./scope.ts";
 
@@ -17,8 +18,11 @@ export interface StyleIds {
   refs: string[];
 }
 
-/** The ids `checkPlan` accepts for this style and pack, sorted so the grammar is stable. */
-export function styleIds(lib: Library, style: string, scope: PackScope, opts: { refs?: boolean } = {}): StyleIds {
+/**
+ * The ids `checkPlan` accepts for this style and pack, sorted so the grammar is stable. Objects the renderer
+ * has no template for are left out unless `allObjects` is set; `refs: false` leaves out reference ids.
+ */
+export function styleIds(lib: Library, style: string, scope: PackScope, opts: { refs?: boolean; allObjects?: boolean } = {}): StyleIds {
   const info = lib.styles[style];
   if (!info) throw new Error(`style "${style}" is not in the library`);
   const rejected = new Set(info.rejected);
@@ -26,7 +30,7 @@ export function styleIds(lib: Library, style: string, scope: PackScope, opts: { 
   const sort = (xs: Iterable<string>) => [...new Set(xs)].sort();
   return {
     style,
-    objects: sort(info.objects.map((o) => o.id).filter((id) => !rejected.has(id))),
+    objects: sort(info.objects.map((o) => o.id).filter((id) => !rejected.has(id) && (opts.allObjects || renderable(style, id)))),
     techniques: sort(lib.techniques.map((t) => t.id).filter((id) => scope.techniques.has(id) && !deny.has(id))),
     formats: sort(scope.formats),
     hookFormulas: sort(scope.hookFormulas),

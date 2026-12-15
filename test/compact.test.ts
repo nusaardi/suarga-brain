@@ -7,8 +7,9 @@ import type { EditPlan } from "../src/contracts/t1-plan.ts";
 import { ROOT } from "../src/env.ts";
 import { fallbackPlan } from "../src/fallback.ts";
 import { compactGrammar, enumSchema, outsideGrammar, styleIds } from "../src/grammar.ts";
+import { NO_TEMPLATE } from "../src/renderable.ts";
 import { validate } from "../src/schema.ts";
-import { c01, lib, scopeS } from "./helpers.ts";
+import { c01, cases, lib, scopeS } from "./helpers.ts";
 
 const sample: EditPlan = {
   style: "kallaway",
@@ -78,4 +79,15 @@ test("grammar: ids come from the checker's rules, the fallback plan fits them", 
   assert.deepEqual(validate(schema, plan), []);
   assert.match(validate(schema, { ...plan, picks: [{ ...plan.picks[0]!, id: "made-up" }] }).join(), /not one of the allowed values/);
   assert.throws(() => styleIds(lib, "no-such-style", scopeS), /not in the library/);
+});
+
+test("grammar: objects without a render template are left out, every fallback plan still fits", () => {
+  for (const [style, ids] of Object.entries(NO_TEMPLATE)) {
+    const all = lib.styles[style]!.objects.map((o) => o.id);
+    for (const id of ids) assert.ok(all.includes(id), `${style} ${id} is in the catalog`);
+    const g = styleIds(lib, style, scopeS);
+    assert.deepEqual(g.objects.filter((id) => ids.includes(id)), []);
+    assert.deepEqual(styleIds(lib, style, scopeS, { allObjects: true }).objects.filter((id) => ids.includes(id)).sort(), [...ids].filter((id) => !lib.styles[style]!.rejected.includes(id)).sort());
+  }
+  for (const c of cases) assert.deepEqual(outsideGrammar(fallbackPlan(lib, scopeS, c.style, c.words).picks, styleIds(lib, c.style, scopeS)), [], c.id);
 });
