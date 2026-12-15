@@ -7,3 +7,4 @@ packs/out/
 *.log
 contest/
 library/
+models/

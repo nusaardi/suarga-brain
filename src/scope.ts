@@ -10,7 +10,8 @@ export interface PackScope {
   hooks: Set<string>;
 }
 
-function sectionLines(text: string, name: string): string[] {
+/** The JSON lines of one "=== NAME (" section of a pack. */
+export function sectionLines(text: string, name: string): string[] {
   const head = text.indexOf(`\n=== ${name.toUpperCase()} (`);
   if (head < 0) return [];
   const start = text.indexOf("\n", head + 2) + 1;
