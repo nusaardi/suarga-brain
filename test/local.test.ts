@@ -7,7 +7,7 @@ import { parseCompact, serializeCompact } from "../src/contracts/t1-compact.ts";
 import { fallbackPlan } from "../src/fallback.ts";
 import { compactGrammar, compactLineErrors } from "../src/grammar.ts";
 import { compactPrompt, jobText } from "../src/plan.ts";
-import { localModel } from "../src/providers.ts";
+import { isLocalHost, localModel } from "../src/providers.ts";
 import { localReport, runLocalEval, type LocalRow } from "../eval/local.ts";
 import { PLANTED_RULES } from "../eval/workspace.ts";
 import { c01, cases, lib, S, scopeS } from "./helpers.ts";
@@ -20,8 +20,19 @@ test("local provider: LOCAL_* settings, no key needed, free", () => {
   assert.equal(m.apiKey, "");
   assert.equal(m.model.context, 32_768);
   assert.deepEqual(m.model.price, { in: 0, cachedIn: 0, out: 0 });
-  const n = localModel({ LOCAL_BASE_URL: "http://x/v1", LOCAL_MODEL: "qwen3-4b", LOCAL_API_KEY: "k", LOCAL_CONTEXT: "8192" });
+  const n = localModel({ LOCAL_BASE_URL: "http://192.168.1.20:8000/v1", LOCAL_MODEL: "qwen3-4b", LOCAL_API_KEY: "k", LOCAL_CONTEXT: "8192" });
   assert.deepEqual([n.model.id, n.apiKey, n.model.context], ["qwen3-4b", "k", 8192]);
+});
+
+test("local provider: only a local host unless remote is allowed", () => {
+  for (const h of ["127.0.0.1", "[::1]", "localhost", "10.0.0.5", "172.20.1.1", "192.168.1.20", "box.local", "host.docker.internal"]) assert.ok(isLocalHost(h), h);
+  for (const h of ["172.32.0.1", "8.8.8.8", "api.subq.ai", "192.169.0.1"]) assert.ok(!isLocalHost(h), h);
+  const remote = { LOCAL_BASE_URL: "https://api.subq.ai/v1" };
+  assert.throws(() => localModel(remote), /host api\.subq\.ai is not local/);
+  assert.throws(() => localModel({ LOCAL_BASE_URL: "not a url" }), /is not a URL/);
+  assert.equal(localModel(remote, undefined, { allowRemote: true }).baseUrl, "https://api.subq.ai/v1");
+  assert.equal(localModel({ ...remote, LOCAL_ALLOW_REMOTE: "1" }).baseUrl, "https://api.subq.ai/v1");
+  assert.equal(localModel({ LOCAL_BASE_URL: "http://[::1]:8080/v1" }).baseUrl, "http://[::1]:8080/v1");
 });
 
 test("compact data: texts cleaned, every fallback plan passes the grammar check", () => {

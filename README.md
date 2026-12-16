@@ -249,6 +249,7 @@ LOCAL_BASE_URL=http://127.0.0.1:8080/v1 LOCAL_MODEL=qwen3-4b-suarga npm run eval
 | `LOCAL_MODEL` | model name in the report (default `local`) |
 | `LOCAL_API_KEY` | only if the server asks for one |
 | `LOCAL_CONTEXT` | context length (default 32768) |
+| `LOCAL_ALLOW_REMOTE` | `1` to allow a server that is not on this machine or a private network (same as `--allow-remote`) |
 
 Options: `--cases`, `--attempts` (default 2), `--no-grammar` (to see what the model writes unguided). Results go to `runs/eval/local-<model>.jsonl` and `.md`; `eval/RESULTS.md` is not touched. `BRAIN_PROVIDER=local` sends the rest of the brain to the same server.
 

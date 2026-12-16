@@ -1,5 +1,5 @@
 // Eval of a small local model in compact mode, compared with Savant at 200k on the same cases.
-//   LOCAL_BASE_URL=http://127.0.0.1:8080/v1 [LOCAL_MODEL=qwen3-4b-suarga] node eval/local.ts [--cases c01,c02] [--attempts 2] [--no-grammar]
+//   LOCAL_BASE_URL=http://127.0.0.1:8080/v1 [LOCAL_MODEL=qwen3-4b-suarga] node eval/local.ts [--cases c01,c02] [--attempts 2] [--no-grammar] [--allow-remote]
 // The local model reads one style's compact catalog plus the client rules (src/compact-prompt.ts), writes
 // t1-compact under the style's GBNF grammar, and its plan goes through the same checker. Rows append to
 // runs/eval/local-<model>.jsonl; the comparison is written to runs/eval/local-<model>.md (eval/RESULTS.md
@@ -132,7 +132,7 @@ async function main() {
     const i = argv.indexOf(k);
     return i >= 0 ? argv[i + 1] : undefined;
   };
-  const model = localModel(process.env);
+  const model = localModel(process.env, undefined, { allowRemote: argv.includes("--allow-remote") });
   const lib = loadLibrary();
   const rows = await runLocalEval({
     model,

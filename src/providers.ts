@@ -15,6 +15,8 @@
 //   LOCAL_MODEL     model name the server expects                      (default "local")
 //   LOCAL_API_KEY   only if the server asks for one
 //   LOCAL_CONTEXT   context window in tokens                           (default 32768)
+// The server must be on this machine or a private network, so a local run cannot reach a paid API by
+// mistake. LOCAL_ALLOW_REMOTE=1 (or `--allow-remote` in eval/local.ts) lifts that.
 import { loadEnv } from "./env.ts";
 
 export interface ProviderSpec {
@@ -89,10 +91,31 @@ export interface ResolvedModel {
 
 const num = (v: string | undefined) => (v !== undefined && v !== "" && Number.isFinite(Number(v)) ? Number(v) : undefined);
 
-/** A model on a local OpenAI-compatible server, from LOCAL_* settings (pure: reads only `env`). Free. */
-export function localModel(env: NodeJS.ProcessEnv = process.env, modelId?: string): ResolvedModel {
-  const baseUrl = (env.LOCAL_BASE_URL ?? "").replace(/\/+$/, "");
+/** Hosts that are this machine or a private network (no paid API lives there). */
+export function isLocalHost(host: string): boolean {
+  const h = host.replace(/^\[|\]$/g, "").toLowerCase();
+  if (h === "localhost" || h === "::1" || h.endsWith(".local") || h.endsWith(".localhost") || h === "host.docker.internal") return true;
+  const m = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(h);
+  if (!m) return false;
+  const [a, b] = [Number(m[1]), Number(m[2])];
+  return a === 127 || a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
+}
+
+/**
+ * A model on a local OpenAI-compatible server, from LOCAL_* settings (pure: reads only `env`). Free.
+ * Refuses a host that is not local unless `allowRemote` or LOCAL_ALLOW_REMOTE=1.
+ */
+export function localModel(env: NodeJS.ProcessEnv = process.env, modelId?: string, opts: { allowRemote?: boolean } = {}): ResolvedModel {
+  const baseUrl = (env.LOCAL_BASE_URL ?? "").trim().replace(/\/+$/, "");
   if (!baseUrl) throw new Error("LOCAL_BASE_URL is not set (for llama-server: http://127.0.0.1:8080/v1).");
+  let host: string;
+  try {
+    host = new URL(baseUrl).hostname;
+  } catch {
+    throw new Error(`LOCAL_BASE_URL is not a URL: ${baseUrl}`);
+  }
+  if (!opts.allowRemote && env.LOCAL_ALLOW_REMOTE !== "1" && !isLocalHost(host))
+    throw new Error(`LOCAL_BASE_URL host ${host} is not local. Local runs only call a server on this machine or a private network (set LOCAL_ALLOW_REMOTE=1 or pass --allow-remote to override).`);
   const model: ModelSpec = {
     id: modelId || env.LOCAL_MODEL || "local",
     provider: "local",
