@@ -6,6 +6,7 @@
 // Byte order is fixed: static library first (this file), then workspace memory, then the job (both added
 // per call by src/prompt.ts). S is a byte prefix of L, and L of XL, so a provider's prefix cache can serve
 // the shared part. No timestamps go into hashed text, so two builds give the same hashes.
+import { NO_TEMPLATE, renderable } from "../src/renderable.ts";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -61,6 +62,13 @@ function engineMatches(match: string, objectIds: Record<string, Set<string>>): R
 
 // ---------------------------------------------------------------- sections
 
+/** scriptMap rows that do not send the model to an object the renderer cannot draw. */
+function drawableRows(style: string, rows: { says: string; use: string }[]) {
+  const gone = (NO_TEMPLATE[style] ?? []).filter((id) => !id.includes(":"));
+  const names = (use: string) => new Set(use.split(/[^A-Za-z0-9-]+/));
+  return rows.filter((r) => !gone.some((id) => names(r.use).has(id)));
+}
+
 function catalogsSection(objectIds: Record<string, Set<string>>, styles: Record<string, StyleInfo>, techniques: Map<string, { family: string[] }>): Section {
   const lines: string[] = [];
   for (const style of STYLES) {
@@ -80,14 +88,16 @@ function catalogsSection(objectIds: Record<string, Set<string>>, styles: Record<
       line({
         style,
         character: rules.character,
-        objects: objects.map((o) => ({ id: o.id, use: o.use, fields: o.fields, place: o.place, text: o.text, ...(o.scenes ? { scenes: o.scenes } : {}) })),
+        // The model is only offered objects the renderer can draw: a pick of one without a template is dropped at
+        // compile time and leaves its sentence bare. The checker's index (styles[style].objects) keeps them all.
+        objects: objects.filter((o) => renderable(style, o.id)).map((o) => ({ id: o.id, use: o.use, fields: o.fields, place: o.place, text: o.text, ...(o.scenes ? { scenes: o.scenes } : {}) })),
         layers: c.layers.map((o) => ({ id: o.id, use: o.use, place: o.place })),
         rejected: c.rejected,
         themes: c.themes,
         backdrops: c.backdrops,
         sceneModes: c.sceneModes,
         safeZone: c.safeZone,
-        scriptMap: c.scriptMap,
+        scriptMap: drawableRows(style, (c.scriptMap as { says: string; use: string }[] | undefined) ?? []),
         rules: c.rules,
         micro: { prefer: rules.prefer, deny, notes: rules.notes },
       }),
