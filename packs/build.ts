@@ -13,8 +13,9 @@ import { join } from "node:path";
 import { ROOT } from "../src/env.ts";
 import type { CatalogObjectInfo, Library, StyleInfo, TechniqueClass, TechniqueInfo } from "../src/library.ts";
 import { charsPerToken } from "../src/tokens.ts";
-import { SOURCES, STYLES, need, readCatalog, readText, type Style } from "./sources.ts";
-import { STYLE_RULES } from "./style-rules.ts";
+import { MICRO_MOVES } from "../src/micro.ts";
+import { SOURCES, STYLES, need, readCatalog, readRepoFile, readText, type Style } from "./sources.ts";
+import { CAMERA_FLOOR, NATIVE, SOUND, STYLE_RULES } from "./style-rules.ts";
 
 type Json = Record<string, unknown>;
 const sha = (s: string) => createHash("sha256").update(s, "utf8").digest("hex");
@@ -45,8 +46,12 @@ function readPeta(): Map<string, PetaRow> {
   return rows;
 }
 
-/** "brooks `dorong-pelan`; podcast-minimal `zoom`" -> { brooks: ["dorong-pelan"], "podcast-minimal": ["zoom"] }. */
-function engineMatches(match: string, objectIds: Record<string, Set<string>>): Record<string, string[]> {
+/**
+ * "brooks `dorong-pelan`; podcast-minimal `zoom`" -> { brooks: ["dorong-pelan"], "podcast-minimal": ["zoom"] }.
+ * Objects without a render template are left out: the compiler tries engine objects before the micro layer, so a
+ * listed object it cannot draw turns a technique that the micro layer would draw into not_rendered.
+ */
+export function engineMatches(match: string, objectIds: Record<string, Set<string>>): Record<string, string[]> {
   const out: Record<string, string[]> = {};
   for (const part of match.split(";")) {
     const p = part.trim();
@@ -54,8 +59,82 @@ function engineMatches(match: string, objectIds: Record<string, Set<string>>): R
     if (!style) continue;
     for (const [, raw] of p.matchAll(/`([^`]+)`/g)) {
       const obj = (raw ?? "").split(":")[0]!;
-      if (objectIds[style]?.has(obj)) (out[style] ??= []).includes(raw!) || out[style]!.push(raw!);
+      if (!objectIds[style]?.has(obj) || !renderable(style, obj) || !renderable(style, raw!)) continue;
+      (out[style] ??= []).includes(raw!) || out[style]!.push(raw!);
     }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- micro layer (render-spec _mikro.json)
+
+export interface MicroTable {
+  budget: Record<string, number>;
+  denied: Record<string, string[]>;
+  techniques: { id: string; family: string; class: string; use: string; styles: string[]; refs?: string[]; limits?: Record<string, unknown> }[];
+}
+
+function readMicro(): MicroTable | null {
+  const raw = readRepoFile(SOURCES.microGitPath, SOURCES.micro);
+  if (!raw) {
+    console.warn("micro table not found: micro budgets and micro-only techniques are left out");
+    return null;
+  }
+  const t = JSON.parse(raw) as MicroTable;
+  // src/micro.ts (camera and cut moves in the instructions) is a hand copy: say so when it drifts.
+  for (const m of t.techniques.filter((x) => x.family === "KAMERA" || x.family === "SAMBUNGAN")) {
+    const mine = MICRO_MOVES.find((x) => x.id === m.id);
+    if (!mine || [...mine.styles].sort().join() !== [...m.styles].sort().join()) console.warn(`src/micro.ts differs from the micro table at ${m.id}`);
+  }
+  return t;
+}
+
+/** A micro move allowed in a style (listed for it and not denied by the table). */
+export const microAllowed = (t: MicroTable, id: string, style: string) => {
+  const m = t.techniques.find((x) => x.id === id);
+  return !!m && m.styles.includes(style) && !(t.denied[style] ?? []).includes(id);
+};
+
+/** Library technique id -> the micro id that draws it under another name (from the table's `kamus:` refs). */
+export function microTwins(t: MicroTable | null): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const m of t?.techniques ?? [])
+    for (const r of m.refs ?? []) if (r.startsWith("kamus:") && r.slice(6) !== m.id) out.set(r.slice(6), m.id);
+  return out;
+}
+
+/** "≤6/min, 2 s apart" from a micro move's limits. */
+function limitText(l: Record<string, unknown> | undefined): string {
+  if (!l) return "";
+  const parts: string[] = [];
+  if (typeof l.perMinute === "number") parts.push(`<=${l.perMinute}/min`);
+  if (typeof l.perVideo === "number") parts.push(`<=${l.perVideo}/video`);
+  if (typeof l.minGapS === "number") parts.push(`${l.minGapS} s apart`);
+  return parts.join(", ");
+}
+
+/**
+ * Technique ids a style draws: its compiler's native ones, those with an engine object that has a template, and
+ * micro moves the table allows it. Anything else is dropped as not_rendered, so the model is shown only these.
+ */
+export function rendersFor(style: Style, techniques: TechniqueInfo[], micro: MicroTable | null, deny: readonly string[]): string[] {
+  const out = new Set<string>(NATIVE[style]);
+  const known = new Set(techniques.map((t) => t.id));
+  for (const t of techniques) {
+    if ((t.engine[style] ?? []).length) out.add(t.id);
+    if (micro && microAllowed(micro, t.id, style)) out.add(t.id);
+  }
+  for (const d of deny) out.delete(d);
+  return [...out].filter((id) => known.has(id) || NATIVE[style].includes(id)).sort();
+}
+
+/** The style's preferred palette, kept to what it draws: a twin's micro id replaces a library id it draws under. */
+export function preferDrawn(prefer: readonly string[], renders: readonly string[], twins: Map<string, string>): string[] {
+  const ok = new Set(renders);
+  const out: string[] = [];
+  for (const p of prefer) {
+    const id = ok.has(p) ? p : ok.has(twins.get(p) ?? "") ? twins.get(p)! : null;
+    if (id && !out.includes(id)) out.push(id);
   }
   return out;
 }
@@ -69,21 +148,28 @@ function drawableRows(style: string, rows: { says: string; use: string }[]) {
   return rows.filter((r) => !gone.some((id) => names(r.use).has(id)));
 }
 
-function catalogsSection(objectIds: Record<string, Set<string>>, styles: Record<string, StyleInfo>, techniques: Map<string, { family: string[] }>): Section {
+type Catalog = Json & { objects: (Json & CatalogObjectInfo & { internal?: boolean; use: string; scenes?: string[] })[]; layers: (Json & CatalogObjectInfo & { use: string })[]; rejected: Record<string, string> };
+
+function readCatalogs(objectIds: Record<string, Set<string>>): Record<Style, Catalog> {
+  const out = {} as Record<Style, Catalog>;
+  for (const style of STYLES) {
+    const c = JSON.parse(readCatalog(style)) as Catalog;
+    c.objects = c.objects.filter((o) => !o.internal);
+    objectIds[style] = new Set(c.objects.map((o) => o.id));
+    out[style] = c;
+  }
+  return out;
+}
+
+function catalogsSection(catalogs: Record<Style, Catalog>, styles: Record<string, StyleInfo>, micro: MicroTable | null): Section {
   const lines: string[] = [];
   for (const style of STYLES) {
-    const c = JSON.parse(readCatalog(style)) as Json & { objects: (Json & CatalogObjectInfo & { internal?: boolean; use: string; scenes?: string[] })[]; layers: (Json & CatalogObjectInfo & { use: string })[]; rejected: Record<string, string> };
-    const objects = c.objects.filter((o) => !o.internal);
-    objectIds[style] = new Set(objects.map((o) => o.id));
+    const c = catalogs[style];
+    const objects = c.objects;
     const rules = STYLE_RULES[style];
-    const deny = expandDeny(rules.deny, techniques);
-    styles[style] = {
-      objects: objects.map((o) => ({ id: o.id, use: o.use, place: o.place, text: o.text, fields: o.fields, times: o.times })),
-      scriptMap: (c.scriptMap as { says: string; use: string }[] | undefined) ?? [],
-      rejected: Object.keys(c.rejected ?? {}),
-      deny,
-      prefer: rules.prefer,
-    };
+    const info = styles[style]!;
+    const sound = SOUND[style];
+    const moves = (micro?.techniques ?? []).filter((m) => microAllowed(micro!, m.id, style) && !info.deny.includes(m.id));
     lines.push(
       line({
         style,
@@ -99,11 +185,28 @@ function catalogsSection(objectIds: Record<string, Set<string>>, styles: Record<
         safeZone: c.safeZone,
         scriptMap: drawableRows(style, (c.scriptMap as { says: string; use: string }[] | undefined) ?? []),
         rules: c.rules,
-        micro: { prefer: rules.prefer, deny, notes: rules.notes },
+        micro: {
+          prefer: info.prefer,
+          deny: info.deny,
+          notes: rules.notes,
+          renders: info.renders,
+          ...(micro ? { budget_per_min: micro.budget[style] ?? 0 } : {}),
+          ...(CAMERA_FLOOR[style] ? { camera_floor_per_min: CAMERA_FLOOR[style] } : {}),
+          limits: Object.fromEntries(moves.map((m) => [m.id, limitText(m.limits)])),
+        },
+        sound: { sfx_per_min: sound.sfxPerMinute, music: sound.music ? sound.moods : "none", pictures: sound.pictures },
       }),
     );
   }
-  return { name: "catalogs", title: "STYLE CATALOGS: every object the renderer can draw, per style, with the style's micro-technique palette", items: STYLES.length, text: lines.join("\n") };
+  return {
+    name: "catalogs",
+    title:
+      "STYLE CATALOGS: every object the renderer can draw, per style. micro.renders = the only technique ids this style draws " +
+      "(anything else renders nothing); budget_per_min = all micro moves together; limits = each move's own cap; " +
+      "camera_floor_per_min = camera moves code adds when the plan has fewer; sound = effects per minute, music moods, library pictures",
+    items: STYLES.length,
+    text: lines.join("\n"),
+  };
 }
 
 function expandDeny(deny: string[], techniques: Map<string, { family: string[] }>): string[] {
@@ -136,11 +239,33 @@ function readKamus(): KamusEntry[] {
   return [...k.teknik].sort((a, b) => a.id.localeCompare(b.id));
 }
 
-function techniquesSection(kamus: KamusEntry[], peta: Map<string, PetaRow>, objectIds: Record<string, Set<string>>, out: TechniqueInfo[]): Section {
+function techniquesSection(kamus: KamusEntry[], peta: Map<string, PetaRow>, objectIds: Record<string, Set<string>>, micro: MicroTable | null, out: TechniqueInfo[]): Section {
   const lines: string[] = [];
-  for (const t of kamus) {
+  const ab = new Set(kamus.filter((t) => ["A", "B"].includes(peta.get(t.id)?.cls ?? "C")).map((t) => t.id));
+  // Micro moves the dictionary does not list as A/B (punch-in, dissolve, cut-on, ...): the renderer draws them by
+  // their own id, so they join the dictionary as class A with no engine object.
+  const extra: KamusEntry[] = (micro?.techniques ?? [])
+    .filter((m) => !ab.has(m.id))
+    .map((m) => {
+      const k = kamus.find((x) => x.id === m.id);
+      const dur = m.limits?.dur;
+      return {
+        id: m.id,
+        nama: k?.nama ?? m.id,
+        nama_industri: k?.nama_industri ?? m.id,
+        keluarga: [m.family],
+        definisi: m.use,
+        pakai_saat: k?.pakai_saat ?? m.use,
+        jangan_saat: k?.jangan_saat ?? "",
+        durasi_s: Array.isArray(dur) ? (dur as number[]) : null,
+        status: "terbukti",
+        tag_korpus: m.id,
+      };
+    });
+  const microIds = new Set(extra.map((e) => e.id));
+  for (const t of [...kamus.filter((k) => !microIds.has(k.id)), ...extra].sort((a, b) => a.id.localeCompare(b.id))) {
     const row = peta.get(t.id);
-    const cls = row?.cls ?? "C";
+    const cls = microIds.has(t.id) ? "A" : (row?.cls ?? "C");
     if (cls !== "A" && cls !== "B") continue;
     const engine = engineMatches(row?.match ?? "", objectIds);
     const corpusTag = Array.isArray(t.tag_korpus) ? t.tag_korpus.join(",") : (t.tag_korpus ?? "");
@@ -163,7 +288,9 @@ function techniquesSection(kamus: KamusEntry[], peta: Map<string, PetaRow>, obje
   }
   return {
     name: "techniques",
-    title: "MICRO TECHNIQUE DICTIONARY: class A works on top of the recording, class B needs a full graphic scene. `engine` names catalog objects that already draw it",
+    title:
+      "MICRO TECHNIQUE DICTIONARY: class A works on top of the recording, class B needs a full graphic scene. `engine` names catalog objects that already draw it; " +
+      "a style draws only the ids in its micro.renders",
     items: lines.length,
     text: lines.join("\n"),
   };
@@ -199,18 +326,46 @@ interface Card {
   structure?: unknown[];
 }
 
-function refsSection(lib: Library): Section {
+type Shot = NonNullable<Card["shots"]>[number];
+
+/** One shot as one line: "0-7.4 close-up | camera slow push | motion ... | in whip-blur | device ...". */
+export const shotLine = (s: Shot) =>
+  [`${s.t0}-${s.t1}`, s.shot_type, s.camera && `camera ${s.camera}`, s.motion && `motion ${s.motion}`, s.transition_in?.tag && `in ${s.transition_in.tag}`, s.visual_device && `device ${s.visual_device}`, s.line_type && `line ${s.line_type}`]
+    .filter(Boolean)
+    .join(" | ");
+
+/** The micro tags a card shows: its techniques, its shots' way in, and its transition counts. */
+export function refTags(c: Card): string[] {
+  const tags = new Set<string>();
+  for (const t of c.techniques ?? []) tags.add(t.tag);
+  for (const s of c.shots ?? []) if (s.transition_in?.tag) tags.add(s.transition_in.tag);
+  for (const k of Object.keys((c.transitions?.counts as Json | undefined) ?? {})) tags.add(k);
+  return [...tags].sort();
+}
+
+/**
+ * Card order: the films that show the most moves the production styles can draw come first, ties by id. A pack cut
+ * to a token budget (production's L-200k) keeps a prefix of this section, so it keeps the most useful films.
+ */
+export function refOrder(cards: { id: string; tags: string[] }[], drawn: ReadonlySet<string>): string[] {
+  const score = (tags: string[]) => tags.filter((t) => drawn.has(t)).length;
+  return [...cards].sort((a, b) => score(b.tags) - score(a.tags) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)).map((c) => c.id);
+}
+
+function refsSection(lib: Library, drawn: ReadonlySet<string>): Section {
   need(SOURCES.corpus, "reference corpus (set REF_CORPUS in .env)");
   const ids = readdirSync(SOURCES.corpus).filter((d) => existsSync(join(SOURCES.corpus, d, "card.json"))).sort();
-  const lines: string[] = [];
+  const cards = new Map<string, Card>();
   for (const id of ids) {
     const c = JSON.parse(readText(join(SOURCES.corpus, id, "card.json"))) as Card;
-    const tags = new Set<string>();
-    for (const t of c.techniques ?? []) tags.add(t.tag);
-    for (const s of c.shots ?? []) if (s.transition_in?.tag) tags.add(s.transition_in.tag);
-    for (const k of Object.keys((c.transitions?.counts as Json | undefined) ?? {})) tags.add(k);
-    lib.refs[c.id] = [...tags].sort();
-    // Micro layer only: transitions, motion, camera, technique builds and when to reuse them. No colour, type or layout.
+    cards.set(c.id, c);
+    lib.refs[c.id] = refTags(c);
+  }
+  const lines: string[] = [];
+  for (const id of refOrder([...cards.keys()].map((id) => ({ id, tags: lib.refs[id]! })), drawn)) {
+    const c = cards.get(id)!;
+    // Micro layer only: transitions, motion, camera, techniques and when to reuse them. No colour, type or layout, and
+    // no build notes (how to code a move is the renderer's job): the room goes to more films.
     lines.push(
       line({
         ref: c.id,
@@ -222,22 +377,108 @@ function refsSection(lib: Library): Section {
         editing: c.editing ? { asl_s: c.editing.asl_s, first_cut_s: c.editing.first_cut_s, pace: c.editing.pace, cut_on_beat: c.editing.cut_on_beat } : null,
         transitions: c.transitions,
         motion: c.motion_vocab,
-        techniques: (c.techniques ?? []).map((t) => ({ tag: t.tag, t: t.t, what: t.description, build: t.build, reuse_for: t.reuse_for })),
-        shots: (c.shots ?? []).map((s) => ({ i: s.i, t0: s.t0, t1: s.t1, type: s.shot_type, camera: s.camera, motion: s.motion, in: s.transition_in?.tag ?? null, in_detail: s.transition_in?.detail ?? null, device: s.visual_device, line: s.line_type })),
+        techniques: (c.techniques ?? []).map((t) => ({ tag: t.tag, t: t.t, what: t.description, reuse_for: t.reuse_for })),
+        shots: (c.shots ?? []).map(shotLine),
         structure: c.structure,
         why: c.why_it_works,
       }),
     );
   }
-  return { name: "references", title: "REFERENCE FILMS: shot-by-shot micro breakdowns (cite them by `ref` id)", items: ids.length, text: lines.join("\n") };
+  return {
+    name: "references",
+    title: "REFERENCE FILMS: shot-by-shot micro breakdowns, most useful first; each shot is \"t0-t1 type | camera | motion | in <transition> | device\" (cite films by `ref` id)",
+    items: ids.length,
+    text: lines.join("\n"),
+  };
 }
 
-function assetsSection(lib: Library): Section {
+// ---------------------------------------------------------------- music and pictures
+
+export interface Track {
+  id: string;
+  genre: string;
+  moods: readonly string[];
+  durationSec: number;
+}
+
+/** The JSON array inside music-catalog.ts (`MUSIC_CATALOG: readonly MusicTrack[] = [ ... ];`). */
+export function parseMusicCatalog(ts: string): Track[] {
+  const at = ts.indexOf("MUSIC_CATALOG: readonly MusicTrack[] = ");
+  if (at < 0) throw new Error("music catalog: MUSIC_CATALOG array not found");
+  const start = ts.indexOf("[", at + "MUSIC_CATALOG: readonly MusicTrack[] =".length);
+  const end = ts.indexOf("\n];", start);
+  return (JSON.parse(ts.slice(start, end + 2)) as Track[]).map((t) => ({ id: t.id, genre: t.genre, moods: t.moods, durationSec: t.durationSec }));
+}
+
+function musicSection(): Section | null {
+  const raw = readRepoFile(SOURCES.musicGitPath, SOURCES.music);
+  if (!raw) {
+    console.warn("music catalog not found: the MUSIC section is left out");
+    return null;
+  }
+  const tracks = parseMusicCatalog(raw).sort((a, b) => a.id.localeCompare(b.id));
+  const lines = tracks.map((t) => line({ music: t.id, genre: t.genre, moods: t.moods, length_s: Math.round(t.durationSec) }));
+  for (const s of STYLES) lines.push(line({ style: s, music: SOUND[s].music ? SOUND[s].moods : "none" }));
+  return {
+    name: "music",
+    title: "MUSIC LIBRARY: the beds the JOB's MUSIC list draws from (id, genre, moods, length), then the moods each style suits; a style with music \"none\" is speech only",
+    items: tracks.length,
+    text: lines.join("\n"),
+  };
+}
+
+/** Looks the picture lane draws from (apps/api produce/layers.ts ObjectLook). */
+export const PICTURE_LOOKS = ["terakota", "flanel"] as const;
+const PICTURE_EXAMPLES = 14;
+
+interface AssetRow {
+  id: string;
+  gaya: string;
+  nama?: string;
+  bentuk?: string;
+  alias?: string[];
+  caption?: string;
+  tags?: string[];
+  kategori?: string;
+  sub?: string;
+}
+
+/** One line per category: how many objects each look has, and evenly spaced example names (deterministic). */
+export function pictureLines(rows: AssetRow[]): string[] {
+  const by = new Map<string, AssetRow[]>();
+  for (const r of rows) if ((PICTURE_LOOKS as readonly string[]).includes(r.gaya) && r.kategori) (by.get(r.kategori) ?? by.set(r.kategori, []).get(r.kategori)!).push(r);
+  return [...by.keys()].sort().map((k) => {
+    const list = by.get(k)!.sort((a, b) => (a.id < b.id ? -1 : 1));
+    const names = [...new Set(list.map((r) => (r.nama ?? "").toLowerCase()).filter(Boolean))];
+    const step = Math.max(1, names.length / PICTURE_EXAMPLES);
+    const examples = Array.from({ length: Math.min(PICTURE_EXAMPLES, names.length) }, (_, i) => names[Math.floor(i * step)]!);
+    const looks = Object.fromEntries(PICTURE_LOOKS.map((g) => [g, list.filter((r) => r.gaya === g).length]));
+    return line({ category: k, objects: looks, examples });
+  });
+}
+
+function readAssets(): AssetRow[] {
   need(SOURCES.assets, "asset index (set ASSET_INDEX in .env)");
-  const rows = readText(SOURCES.assets)
+  return readText(SOURCES.assets)
     .split("\n")
     .filter(Boolean)
-    .map((l) => JSON.parse(l) as Json & { id: string; gaya: string; nama?: string; bentuk?: string; alias?: string[]; caption?: string; tags?: string[]; kategori?: string; sub?: string });
+    .map((l) => JSON.parse(l) as AssetRow);
+}
+
+function picturesSection(rows: AssetRow[]): Section {
+  const lines = pictureLines(rows);
+  return {
+    name: "pictures",
+    title:
+      "PICTURE LIBRARY: categories of everyday objects the picture lane finds (from \"library\"), with example names. Ask in words that name one of these " +
+      "things; only for styles whose sound.pictures is true",
+    items: lines.length,
+    text: lines.join("\n"),
+  };
+}
+
+function assetsSection(lib: Library, all: AssetRow[]): Section {
+  const rows = [...all];
   rows.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   lib.assets = rows.map((r) => r.id);
   const lines = rows.map((r) => {
@@ -280,10 +521,11 @@ export const PREAMBLE = [
   "On-screen text must be words the speaker actually says. Never invent numbers, names, prices, logos or quotes.",
 ].join("\n");
 
+// Music and pictures sit before the references: a pack cut to a token budget loses its tail, never these.
 export const PACKS: Record<string, string[]> = {
-  S: ["catalogs", "techniques", "formats"],
-  L: ["catalogs", "techniques", "formats", "references", "assets"],
-  XL: ["catalogs", "techniques", "formats", "references", "assets", "hooks"],
+  S: ["catalogs", "techniques", "formats", "music", "pictures"],
+  L: ["catalogs", "techniques", "formats", "music", "pictures", "references", "assets"],
+  XL: ["catalogs", "techniques", "formats", "music", "pictures", "references", "assets", "hooks"],
 };
 
 export const sectionBlock = (s: Section) => `\n\n=== ${s.name.toUpperCase()} (${s.items} items): ${s.title} ===\n${s.text}`;
@@ -302,20 +544,37 @@ export function buildAll(): Built {
   const library: Library = { styles: {}, techniques: [], formats: [], hookFormulas: [], refs: {}, assets: [], hooks: {} };
   const peta = readPeta();
   const kamus = readKamus();
-  const fam = new Map(kamus.map((k) => [k.id, { family: k.keluarga }]));
+  const micro = readMicro();
   const objectIds: Record<string, Set<string>> = {};
-  const catalogs = catalogsSection(objectIds, library.styles, fam);
-  // Deny lists only keep A/B techniques once those are known.
-  const techniques = techniquesSection(kamus, peta, objectIds, library.techniques);
+  const cats = readCatalogs(objectIds);
+  const techniques = techniquesSection(kamus, peta, objectIds, micro, library.techniques);
+  const fam = new Map(library.techniques.map((t) => [t.id, { family: t.family }]));
   const ab = new Set(library.techniques.map((t) => t.id));
-  for (const s of Object.values(library.styles)) {
-    s.deny = s.deny.filter((d) => ab.has(d));
-    s.prefer = s.prefer.filter((p) => ab.has(p));
+  const twins = microTwins(micro);
+  for (const style of STYLES) {
+    const c = cats[style];
+    const rules = STYLE_RULES[style];
+    // Deny keeps A/B techniques only; the micro table's own refusals for the style join it.
+    const deny = expandDeny([...rules.deny, ...(micro?.denied[style] ?? [])], fam).filter((d) => ab.has(d));
+    const renders = rendersFor(style, library.techniques, micro, deny);
+    library.styles[style] = {
+      objects: c.objects.map((o) => ({ id: o.id, use: o.use, place: o.place, text: o.text, fields: o.fields, times: o.times })),
+      scriptMap: (c.scriptMap as { says: string; use: string }[] | undefined) ?? [],
+      rejected: Object.keys(c.rejected ?? {}),
+      deny,
+      prefer: preferDrawn(rules.prefer, renders, twins),
+      renders,
+    };
   }
-  const sections = [catalogs, techniques, formatsSection(library), refsSection(library), assetsSection(library), hooksSection(library)];
+  const catalogs = catalogsSection(cats, library.styles, micro);
+  const drawn = new Set(Object.values(library.styles).flatMap((s) => s.renders ?? []));
+  const assets = readAssets();
+  const sections = [catalogs, techniques, formatsSection(library), musicSection(), picturesSection(assets), refsSection(library, drawn), assetsSection(library, assets), hooksSection(library)].filter(
+    (s): s is Section => s !== null,
+  );
   const byName = new Map(sections.map((s) => [s.name, s]));
   const packs: Record<string, string> = {};
-  for (const [name, list] of Object.entries(PACKS)) packs[name] = composeStatic(list.map((n) => byName.get(n)!));
+  for (const [name, list] of Object.entries(PACKS)) packs[name] = composeStatic(list.flatMap((n) => byName.get(n) ?? []));
   return { sections, library, packs };
 }
 

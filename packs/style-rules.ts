@@ -41,3 +41,30 @@ export const STYLE_RULES: Record<Style, { character: string; prefer: string[]; d
     notes: ["Any class B technique fits."],
   },
 };
+
+// Copied from suarga claude/e-lapis-editor (fbca0ae); update when the renderer changes.
+/** Techniques each style's compiler applies itself (`native` in render-spec src/compile/styles/*.ts). */
+export const NATIVE: Record<Style, readonly string[]> = {
+  "ali-abdaal": ["hard-cut", "jump-cut-presenter", "tahan-diam"],
+  brooks: ["hard-cut", "jump-cut-presenter"],
+  kallaway: ["hard-cut", "jump-cut-presenter", "tahan-diam"],
+  "podcast-minimal": [],
+  faceless: [],
+  "faceless-brooks": [],
+};
+
+/** Camera moves per minute the renderer adds when the plan has fewer (`CAMERA_FLOOR`, render-spec compile/mikro.ts). */
+export const CAMERA_FLOOR: Partial<Record<Style, number>> = { kallaway: 8, "ali-abdaal": 6 };
+
+/**
+ * Sound and pictures per style (`SOUND_RULES`, apps/api src/produce/layers.ts): sound effects per minute, whether
+ * the style has a music bed and which moods suit it, and whether library pictures (terakota/flanel) may show.
+ */
+export const SOUND: Record<Style, { sfxPerMinute: number; music: boolean; moods: readonly string[]; pictures: boolean }> = {
+  kallaway: { sfxPerMinute: 14, music: true, moods: ["energetic", "driving", "confident", "tech"], pictures: true },
+  "ali-abdaal": { sfxPerMinute: 10, music: true, moods: ["upbeat", "happy", "warm", "acoustic"], pictures: true },
+  brooks: { sfxPerMinute: 5, music: true, moods: ["cinematic", "focus", "minimal", "calm"], pictures: false },
+  "faceless-brooks": { sfxPerMinute: 5, music: true, moods: ["cinematic", "emotional", "ambient", "calm"], pictures: false },
+  faceless: { sfxPerMinute: 0, music: true, moods: ["chill", "lofi", "calm"], pictures: true },
+  "podcast-minimal": { sfxPerMinute: 0, music: false, moods: [], pictures: false },
+};

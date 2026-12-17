@@ -14,16 +14,16 @@
     {
       "name": "catalogs",
       "items": 6,
-      "chars": 39162,
-      "tokensEst": 10685,
-      "sha256": "6cc93e0364e45829fcbf86e3d32d9583ed88acc43165d66183735a42332a969a"
+      "chars": 44813,
+      "tokensEst": 12227,
+      "sha256": "33d122d98753736948db29daa4bc7272e55d6e975002a6d4ea3d042177039444"
     },
     {
       "name": "techniques",
-      "items": 77,
-      "chars": 33925,
-      "tokensEst": 9256,
-      "sha256": "569c6d990d6c3a8d7ddb45c1607a88e897529a2ede7b887d0d64969496871377"
+      "items": 88,
+      "chars": 37270,
+      "tokensEst": 10169,
+      "sha256": "5e3cd51d005eec0ee1d7e65d6a435a325ee27627e5737611d882483e9462746a"
     },
     {
       "name": "formats",
@@ -33,11 +33,25 @@
       "sha256": "1333eb6013f24defacda8e83ec168fd183c19177d349ac36e1d41e5d23439139"
     },
     {
+      "name": "music",
+      "items": 39,
+      "chars": 4122,
+      "tokensEst": 1125,
+      "sha256": "4a8498401309eb84f5e02c5daaffd042e2e312f054c85b2575221ba5ca9edf6b"
+    },
+    {
+      "name": "pictures",
+      "items": 40,
+      "chars": 13718,
+      "tokensEst": 3743,
+      "sha256": "cd7ec8da22a56dce0d94e9bb20a0b58f25630725bec794d6784a9d155f816350"
+    },
+    {
       "name": "references",
       "items": 185,
-      "chars": 1786640,
-      "tokensEst": 487487,
-      "sha256": "78369ffd36b6b6e914030343a90d40d71cbbec6a47d3e3ab7938bd915e383270"
+      "chars": 1345127,
+      "tokensEst": 367020,
+      "sha256": "c23f452497199225155552629c4dc5615865365fcc1c5b7e949c000dc0c14383"
     },
     {
       "name": "assets",
@@ -59,39 +73,45 @@
       "sections": [
         "catalogs",
         "techniques",
-        "formats"
+        "formats",
+        "music",
+        "pictures"
       ],
-      "chars": 217100,
-      "bytes": 218056,
-      "tokensEst": 59236,
-      "sha256": "a04f44dc80e7ada24ba20d693cdd710bb27c3b0bcd9b599a4f135ecb3176bc70"
+      "chars": 244650,
+      "bytes": 245606,
+      "tokensEst": 66753,
+      "sha256": "3f840083970e1f2e4ded30300b825b17b4978473a7e6a60e1b103fdc0e0ed151"
     },
     "L": {
       "sections": [
         "catalogs",
         "techniques",
         "formats",
+        "music",
+        "pictures",
         "references",
         "assets"
       ],
-      "chars": 8813875,
-      "bytes": 8815149,
-      "tokensEst": 2404877,
-      "sha256": "31c70b9dd6976b49f2f2c87572d2a69181823d01e2574804fdd45a6117341de6"
+      "chars": 8400004,
+      "bytes": 8401258,
+      "tokensEst": 2291952,
+      "sha256": "cf897cc8f411cc00497246f19140974b32a2cc20fb930732a9c0ce1c2d8f2ce7"
     },
     "XL": {
       "sections": [
         "catalogs",
         "techniques",
         "formats",
+        "music",
+        "pictures",
         "references",
         "assets",
         "hooks"
       ],
-      "chars": 13518217,
-      "bytes": 13519742,
-      "tokensEst": 3688463,
-      "sha256": "ec8ffe7ed758dd26c747d32af3eaf8c0f3c7d7e11dd00098faceb3999f02986b"
+      "chars": 13104346,
+      "bytes": 13105851,
+      "tokensEst": 3575538,
+      "sha256": "80fd2809c90be724b4041a47b87fd827a444cd165f76d4903f58ac1266f686ec"
     }
   },
   "tokensMeasured": {
@@ -113,7 +133,7 @@
   },
   "library": {
     "styles": 6,
-    "techniques": 77,
+    "techniques": 88,
     "formats": 42,
     "hookFormulas": 138,
     "refs": 185,

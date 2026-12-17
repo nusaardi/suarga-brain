@@ -23,6 +23,12 @@ export const SOURCES = {
   hooks: process.env.HOOKS_TSV || join(LIB, "hooks.tsv"),
   hooksSample: join(ROOT, "packs/samples/hooks-sample.tsv"),
   assets: process.env.ASSET_INDEX || join(LIB, "assets.jsonl"),
+  /** The renderer's micro table (budgets, limits, which styles allow each move). From CATALOG_GIT_REPO when set. */
+  micro: process.env.MICRO_JSON || join(LIB, "micro.json"),
+  microGitPath: "packages/render-spec/src/catalog/_mikro.json",
+  /** The music library catalog (TypeScript, one JSON array). From CATALOG_GIT_REPO when set. */
+  music: process.env.MUSIC_CATALOG || join(LIB, "music-catalog.ts"),
+  musicGitPath: "apps/api/src/library/music-catalog.ts",
 };
 
 export const STYLES = ["ali-abdaal", "brooks", "kallaway", "podcast-minimal", "faceless", "faceless-brooks"] as const;
@@ -44,6 +50,18 @@ export function readCatalog(style: Style): string {
   const path = join(SOURCES.catalogDir, `${style}.json`);
   need(path, `catalog for ${style}`);
   return readText(path);
+}
+
+/** A file of the Suarga repo at the catalog ref, or the local copy; null when neither exists (the section is left out). */
+export function readRepoFile(gitPath: string, localPath: string): string | null {
+  if (SOURCES.catalogGitRepo) {
+    try {
+      return normalise(execFileSync("git", ["-C", SOURCES.catalogGitRepo, "show", `${SOURCES.catalogGitRef}:${gitPath}`], { encoding: "utf8", maxBuffer: 16 << 20, stdio: ["ignore", "pipe", "ignore"] }));
+    } catch {
+      return null;
+    }
+  }
+  return existsSync(localPath) ? readText(localPath) : null;
 }
 
 export function need(path: string, what: string): void {

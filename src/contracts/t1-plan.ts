@@ -157,8 +157,8 @@ Return:
 - picks: the cut sheet, in time order. Each pick sits on one lane and covers spoken words word_i..end_i.
   Lanes are separate tracks. The same words may carry one pick on each lane; never two picks on the same lane.
   - lane "graphic": text and graphics. kind "object" with an object id from that style's CATALOG (never a rejected
-    one), or kind "technique" with a TECHNIQUES id the style allows. Follow the style's scriptMap and rules: what
-    the sentence says decides the object.
+    one), or kind "technique" with a TECHNIQUES id from that style's micro.renders (any other technique renders
+    nothing). Follow the style's scriptMap and rules: what the sentence says decides the object.
   - lane "camera": a camera move on the recording. kind "technique", id from the CAMERA AND CUT MOVES list below
     for this style. word_i is the word the move lands on; end_i is where it lets go.
   - lane "cut": a transition. kind "technique", id from the same list. Put it on the first word after a change of
@@ -166,7 +166,8 @@ Return:
   - lane "picture": an image over or beside the speaker. kind "object", id "picture". ask = 1 to 4 words spoken in
     that span that name a concrete, showable thing ("coffee cup", "bank statement"); from = "upload" when the notes
     say the client uploaded images, otherwise "library" for an everyday object or "web" for a named product, place
-    or screen. Only for concrete nouns; never for ideas, feelings or numbers.
+    or screen. Only for concrete nouns; never for ideas, feelings or numbers. "library" finds the things the
+    PICTURES section lists, and only in styles whose sound.pictures is true.
   - lane "sound": a sound effect. kind "object", id one of: ${SOUND_KINDS.join(", ")}. word_i = end_i = the word it
     lands on. Tie each sound to something that happens on screen at that word (a graphic entering, a cut, a
     number landing); never a sound on its own.
@@ -176,8 +177,9 @@ Return:
   - ask and from: "" on every lane except picture.
   - ref: when the library has REFERENCES, the reference card id whose shots show this move; otherwise "".
   - why: a few words.
-- music: the music bed. id = a track id from the JOB's MUSIC list that fits the mood and pace, or "" when the JOB
-  lists no music or the style is speech only. why: a few words.
+- music: the music bed. id = a track id from the JOB's MUSIC list that fits the mood and pace (the MUSIC section
+  gives each track's genre, moods and length, and the moods the style suits), or "" when the JOB lists no music or
+  the style is speech only. why: a few words.
 - memory_used: the workspace-memory rules you applied (empty when there is no memory).
 Workspace memory is the client's standing direction and overrides the style's defaults.
 
@@ -189,6 +191,8 @@ Build it in three acts:
 - Close: one clear call to action, nothing competing with it.
 Vary the graphic lane: do not use the same object three times in a row, and no single object for more than 40% of
 the graphic picks, unless the style's catalog offers nothing else that fits.
+Keep to the style's micro budget: budget_per_min counts every camera, cut and technique move together, and each
+move in micro.limits has its own cap and spacing. Code adds camera moves up to camera_floor_per_min itself.
 
 CAMERA AND CUT MOVES per style (a move not listed for the style is refused):
 ${movesText(LAYERED_STYLES)}

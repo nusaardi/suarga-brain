@@ -50,8 +50,8 @@ test("compact data: texts cleaned, every fallback plan passes the grammar check"
   assert.ok(errs.some((e) => /line 2: expected a format id/.test(e)));
   assert.ok(errs.some((e) => /line 3: o made-up is not allowed/.test(e)));
   assert.ok(errs.some((e) => /line 4: not a grammar pick line/.test(e)));
-  const dropped = grammarSafe({ ...fallbackPlan(lib, scopeS, c01.style, c01.words), picks: [{ word_i: 0, end_i: 0, kind: "object", id: "matriks-2x2", text: "", ref: "r1" }] }, ids);
-  assert.deepEqual(dropped.dropped, ["object matriks-2x2"]);
+  const dropped = grammarSafe({ ...fallbackPlan(lib, scopeS, c01.style, c01.words), picks: [{ word_i: 0, end_i: 0, kind: "object", id: "made-up", text: "", ref: "r1" }] }, ids);
+  assert.deepEqual(dropped.dropped, ["object made-up"]);
 });
 
 test("compact prompt: catalog as system prefix, rules as explicit lines", () => {

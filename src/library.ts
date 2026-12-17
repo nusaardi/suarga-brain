@@ -24,6 +24,8 @@ export interface StyleInfo {
   deny: string[];
   /** Technique ids that suit this style best. */
   prefer: string[];
+  /** Technique ids the renderer draws in this style (native, an engine object with a template, or the micro layer). */
+  renders?: string[];
 }
 
 export interface TechniqueInfo {

@@ -3,23 +3,15 @@
 // an uploaded asset with "needs_asset"), so a pick of one renders nothing. The checker still accepts them
 // (render-spec mirrors it byte for byte, scripts/export-check-parity.ts); the grammar and the distilled data
 // leave them out so a small model never learns to pick them. Taken from render-spec
-// src/compile/styles/*.ts at suarga e40b54d; update when a style gains a template.
+// src/compile/styles/*.ts on suarga branch claude/e-lapis-editor (E7, 17 Dec 2026); update when a style gains a template.
 export const NO_TEMPLATE: Readonly<Record<string, readonly string[]>> = {
-  kallaway: ["kartu-grid", "kipas-kartu", "bingkai-bidik"],
-  "ali-abdaal": [
-    "pembatas-titik", "garis-tangan", "kurung-penghubung", "matriks-2x2", "diagram-tumbuh", "kartu-chat", "kartu-ui:baris",
-    "kartu-ui:split", "kartu-ui:fase", "kartu-ui:minggu", "kartu-ui:galeri", "cutaway-hp", "cutaway-editor",
-  ],
-  brooks: [
-    "plate", "glow-kepala", "halaman-jurnal", "orbit", "kuadran-callback", "ikon-neon", "lingkaran-menyatu", "jaringan-titik",
-    "diagram-berkas", "url-ketik", "endlab", "color-pop",
-  ],
+  kallaway: [],
+  "ali-abdaal": [],
+  // glow-kepala needs dark-studio footage the compiler cannot detect; a pick of it is drawn as dorong-pelan.
+  brooks: ["glow-kepala"],
   "podcast-minimal": [],
   faceless: [],
-  "faceless-brooks": [
-    "bebas", "kartu", "diagram", "grafik", "lingkaran", "cincin", "bulan", "layar", "logo", "polaroid", "matriks", "venn", "pai",
-    "orbit", "ketik",
-  ],
+  "faceless-brooks": [],
 };
 
 /** The object renders in this style (unknown styles: assume it does). */
