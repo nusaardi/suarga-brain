@@ -1,7 +1,8 @@
 // The plan checker. A plan passes only if every id exists in the catalog AND in the pack the model was
 // given, and every on-screen word was actually spoken near where it appears. Errors make the planner
 // retry (then fall back); warnings are reported but do not block.
-import type { EditPlan } from "./contracts/t1-plan.ts";
+import { LANES, PICTURE_SOURCES, SOUND_KINDS, type EditPlan } from "./contracts/t1-plan.ts";
+import { MICRO_MOVES, movesFor } from "./micro.ts";
 import type { Library } from "./library.ts";
 import type { PackScope } from "./scope.ts";
 import { normWord, type Word } from "./transcript.ts";
@@ -11,6 +12,8 @@ export interface CheckContext {
   scope: PackScope;
   words: Word[];
   style: string;
+  /** Music track ids the job offers (layered contract); a plan may only pick one of these. */
+  music?: readonly string[];
 }
 
 export interface PlanStats {
@@ -28,6 +31,8 @@ export interface CheckResult {
   errors: string[];
   warnings: string[];
   stats: PlanStats;
+  /** Valid picks per new lane; present only when the plan uses the camera, cut, picture or sound lane. */
+  lanes?: { camera: number; cuts: number; pictures: number; sounds: number };
 }
 
 const NUMBER_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"];
@@ -72,6 +77,7 @@ export function checkPlan(plan: EditPlan, ctx: CheckContext): CheckResult {
   const stats: PlanStats = { picks: plan.picks?.length ?? 0, objectsValid: 0, techniquesValid: 0, distinctObjects: 0, distinctTechniques: 0, refsGiven: 0, refsValid: 0 };
   const okObjects = new Set<string>();
   const okTechniques = new Set<string>();
+  const lanes = { camera: 0, cuts: 0, pictures: 0, sounds: 0 };
 
   if (plan.style !== style) errors.push(`style "${plan.style}" is not the job's style "${style}"`);
   if (!info || !scope.styles.has(style)) errors.push(`style "${style}" is not in the pack`);
@@ -91,6 +97,49 @@ export function checkPlan(plan: EditPlan, ctx: CheckContext): CheckResult {
     if (p.word_i < lastStart) warnings.push(`${at}: out of time order`);
     lastStart = p.word_i;
 
+    // Lane rules apply only when a lane is written: single-lane plans are checked exactly as before.
+    const laneRaw = (p as { lane?: string }).lane;
+    if (laneRaw !== undefined && laneRaw !== "" && !(LANES as readonly string[]).includes(laneRaw)) {
+      errors.push(`${at}: lane "${laneRaw}" must be one of ${LANES.join(", ")}`);
+      return;
+    }
+    const lane = laneRaw || "graphic";
+    if (lane === "picture") {
+      const ask = (p.ask ?? "").trim();
+      const count = ask ? ask.split(/\s+/).length : 0;
+      if (count < 1 || count > 4) errors.push(`${at}: a picture pick needs "ask": 1 to 4 words naming the thing to show`);
+      else {
+        const end = Math.min(Math.max(Number.isInteger(p.end_i) ? p.end_i : p.word_i, p.word_i), words.length - 1);
+        const bad = unspokenWords(ask, words, p.word_i, end, 8);
+        if (bad.length) errors.push(`${at}: picture ask words not spoken here: ${bad.map((b) => `"${b}"`).join(", ")}`);
+      }
+      if (p.from && !(PICTURE_SOURCES as readonly string[]).includes(p.from)) errors.push(`${at}: from "${p.from}" must be one of ${PICTURE_SOURCES.join(", ")}`);
+      lanes.pictures++;
+      return;
+    }
+    if (lane === "sound") {
+      if (!(SOUND_KINDS as readonly string[]).includes(p.id)) errors.push(`${at}: sound "${p.id}" must be one of ${SOUND_KINDS.join(", ")}`);
+      else lanes.sounds++;
+      return;
+    }
+    if (lane === "camera" || lane === "cut") {
+      const allowed = movesFor(style, lane);
+      if (p.kind !== "technique" || !allowed.includes(p.id))
+        errors.push(`${at}: "${p.id}" is not a ${lane} technique for ${style}${allowed.length ? ` (use one of ${allowed.join(", ")})` : ` (${style} has none)`}`);
+      else {
+        stats.techniquesValid++;
+        okTechniques.add(p.id);
+        if (lane === "camera") lanes.camera++;
+        else lanes.cuts++;
+      }
+      if (p.ref) {
+        stats.refsGiven++;
+        if (!scope.refs.has(p.ref)) errors.push(`${at}: ref "${p.ref}" is not a reference card in the pack`);
+        else stats.refsValid++;
+      }
+      return;
+    }
+
     if (p.kind === "object") {
       if (rejected.has(p.id)) errors.push(`${at}: "${p.id}" is a rejected object for ${style}`);
       else if (!objects.has(p.id)) errors.push(`${at}: "${p.id}" is not an object in the ${style} catalog`);
@@ -99,7 +148,11 @@ export function checkPlan(plan: EditPlan, ctx: CheckContext): CheckResult {
         okObjects.add(p.id);
       }
     } else if (p.kind === "technique") {
-      if (!techniques.has(p.id)) errors.push(`${at}: "${p.id}" is not a technique id`);
+      // A micro move on the graphic lane is valid even when the pack's TECHNIQUES list predates the micro table.
+      if (laneRaw && MICRO_MOVES.some((m) => m.id === p.id && m.styles.includes(style)) && !deny.has(p.id)) {
+        stats.techniquesValid++;
+        okTechniques.add(p.id);
+      } else if (!techniques.has(p.id)) errors.push(`${at}: "${p.id}" is not a technique id`);
       else if (!scope.techniques.has(p.id)) errors.push(`${at}: "${p.id}" is not in the pack's TECHNIQUES`);
       else if (deny.has(p.id)) errors.push(`${at}: "${p.id}" is denied for ${style}`);
       else {
@@ -127,10 +180,13 @@ export function checkPlan(plan: EditPlan, ctx: CheckContext): CheckResult {
   textSpans.sort((a, b) => a[0] - b[0]);
   for (let i = 1; i < textSpans.length; i++) if (textSpans[i]![0] < textSpans[i - 1]![1]) warnings.push(`picks ${textSpans[i - 1]![2]} and ${textSpans[i]![2]}: text objects overlap`);
 
+  if (plan.music?.id && !(ctx.music ?? []).includes(plan.music.id)) errors.push(`music "${plan.music.id}" is not a track in the pack's MUSIC list`);
+
   const seconds = words.length ? words[words.length - 1]!.end : 0;
   if (seconds > 0 && stats.picks > 0 && seconds / stats.picks > 8) warnings.push(`sparse: one pick per ${(seconds / stats.picks).toFixed(1)} s`);
 
   stats.distinctObjects = okObjects.size;
   stats.distinctTechniques = okTechniques.size;
-  return { ok: errors.length === 0, errors: errors.slice(0, 40), warnings: warnings.slice(0, 40), stats };
+  const used = lanes.camera + lanes.cuts + lanes.pictures + lanes.sounds > 0;
+  return { ok: errors.length === 0, errors: errors.slice(0, 40), warnings: warnings.slice(0, 40), stats, ...(used ? { lanes } : {}) };
 }

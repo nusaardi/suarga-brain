@@ -12,7 +12,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { ROOT } from "../src/env.ts";
-import { T1_INSTRUCTIONS, T1_INSTRUCTIONS_DIRECT, T1_SCHEMA } from "../src/contracts/t1-plan.ts";
+import { T1_LAYERED_INSTRUCTIONS, T1_LAYERED_INSTRUCTIONS_DIRECT, T1_LAYERED_SCHEMA } from "../src/contracts/t1-plan.ts";
 import { loadLibrary } from "../src/library.ts";
 import { fitPack, packText } from "../src/prompt.ts";
 import { wireSchema } from "../src/schema.ts";
@@ -46,8 +46,9 @@ export function prodBundle() {
     tokens: estimateTokens(pack.length),
     pack,
     modes: {
-      full: { instructions: T1_INSTRUCTIONS.trim(), schema: wireSchema(T1_SCHEMA) },
-      direct: { instructions: T1_INSTRUCTIONS_DIRECT.trim(), schema: wireSchema(T1_SCHEMA) },
+      // The layered cut sheet (lanes, music): production plans every track, not only the graphic one.
+      full: { instructions: T1_LAYERED_INSTRUCTIONS.trim(), schema: wireSchema(T1_LAYERED_SCHEMA) },
+      direct: { instructions: T1_LAYERED_INSTRUCTIONS_DIRECT.trim(), schema: wireSchema(T1_LAYERED_SCHEMA) },
     },
     index: {
       techniqueIds,
